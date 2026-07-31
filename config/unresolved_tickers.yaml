@@ -1,0 +1,64 @@
+unresolved:
+- raw_ticker: BANQ
+  normalized_ticker: BANQ
+  status: AMBIGUOUS
+  reason: 'Only match is Banqup Group SA, a Belgian fintech on Euronext Brussels, ticker just changed
+    from ''UPG'' to ''BANQ'' effective 19 June 2025. No SEC registration or US listing found. Flagged
+    AMBIGUOUS: recent ticker change plus uncertainty this Euronext-only micro-cap is the intended security
+    for a US-centric monitor. Recommend manual confirmation.'
+  evidence_urls:
+  - https://investors.banqup.com/news-releases/news-release-details/banqup-group-announces-ticker-change-upg-banq-effective-19-june
+  - https://www.tradingview.com/symbols/EURONEXT-BANQ/
+  - https://stockanalysis.com/quote/ebr/BANQ/
+  candidate_names:
+  - Banqup Group SA (formerly Unifiedpost Group SA)
+  monitoring_enabled: false
+- raw_ticker: BSGF
+  normalized_ticker: BSGF
+  status: NOT_FOUND
+  reason: No publicly traded company found under ticker BSGF on any US or major foreign exchange. Closest
+    ticker collisions (BSXGF - Belo Sun Mining) do not match. Classified NOT_FOUND rather than guessing.
+  evidence_urls:
+  - https://pitchbook.com/profiles/company/506795-86
+  candidate_names: []
+  monitoring_enabled: false
+- raw_ticker: CGS
+  normalized_ticker: CGS
+  status: AMBIGUOUS
+  reason: 'Ticker collision across venues: Castings PLC (LSE: CGS), Cogstate Limited (ASX: CGS), CGS International
+    Inc. (OTC, but trades as CGSI not CGS). No US-exchange-listed common stock confirmed trading under
+    exact symbol CGS. Cannot determine intended issuer without more context; classified AMBIGUOUS.'
+  evidence_urls:
+  - https://www.tradingview.com/symbols/LSE-CGS/
+  - https://finance.yahoo.com/quote/CGS.AX/
+  - https://www.otcmarkets.com/stock/CGSI/quote
+  candidate_names: []
+  monitoring_enabled: false
+- raw_ticker: IFI
+  normalized_ticker: IFI
+  status: NOT_FOUND
+  reason: No active US-listed/SEC-registered security trading under ticker IFI could be found. Only real-world
+    match for literal ticker IFI is Ifirma SA (Poland, WSE), not SEC-registered, not a US closed-end fund.
+    No CEF using this exact ticker found either. Classified NOT_FOUND rather than guessing.
+  evidence_urls:
+  - https://stockanalysis.com/quote/wse/IFI/
+  - https://finance.yahoo.com/quote/IFI.WA/
+  candidate_names: []
+  monitoring_enabled: false
+- raw_ticker: NYRT.ESC
+  normalized_ticker: NYRT.ESC
+  status: NON_COMMON_SECURITY
+  reason: 'New York REIT, Inc. (NYSE: NYRT) approved plan of liquidation 2016-2017, delisted from NYSE
+    Nov 2, 2018, converted to New York REIT Liquidating LLC. Parent LLC (CIK 1474464) continues filing
+    10-Ks as its sole remaining asset (50.1% stake in Worldwide Plaza) winds down, having already paid
+    ~$61.83/share cumulative liquidating distributions. The .ESC suffix denotes a distinct escrow/holdback
+    security class, separate from main liquidating LLC units, likely tied to shares held back pending
+    litigation/appraisal-rights resolution -- NOT an actively traded operating-company security. Classified
+    NON_COMMON_SECURITY; monitoring disabled -- this is not an earnings-reporting operating company.'
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1474464/000095017023039158/ck0001474464-20230630.htm
+  - https://nyrt.q4ir.com/
+  - https://robinhood.com/us/en/stocks/NYRT/
+  candidate_names:
+  - New York REIT Liquidating LLC (escrow/liquidating interest)
+  monitoring_enabled: false

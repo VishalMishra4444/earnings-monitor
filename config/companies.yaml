@@ -1,0 +1,1117 @@
+issuers:
+- canonical_issuer_id: AIRT
+  legal_name: Air T, Inc.
+  primary_ticker: AIRT
+  aliases: []
+  exchange: Nasdaq (Capital Market)
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000353184
+  other_regulator_id: null
+  ir_url: https://airt.com/investors/stock-information/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000353184&type=&dateb=&owner=include&count=40
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Diversified holding company (air cargo, ground support equipment, aircraft parts); fiscal year
+    end March 31.
+  evidence_urls:
+  - https://sec.report/Ticker/AIRT
+  - https://airt.com/investors/stock-information/
+  - https://www.sec.gov/edgar/browse/?CIK=0000353184
+- canonical_issuer_id: ALCO
+  legal_name: Alico, Inc.
+  primary_ticker: ALCO
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Florida)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0000003545'
+  other_regulator_id: null
+  ir_url: https://ir.alicoinc.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000003545&type=&dateb=&owner=include&count=40
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Florida agribusiness/land management company; fiscal year end August 31.
+  evidence_urls:
+  - https://ir.alicoinc.com/
+  - https://www.sec.gov/edgar/browse/index.html?cik=3545
+  - https://en.wikipedia.org/wiki/Alico,_Inc.
+- canonical_issuer_id: AMPG
+  legal_name: AmpliTech Group, Inc.
+  primary_ticker: AMPG
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Nevada)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001518461
+  other_regulator_id: null
+  ir_url: https://www.amplitechgroup.com/INVESTOR-RELATIONS
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001518461&type=&dateb=&owner=include&count=40
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: RF/microwave components manufacturer (5G/satellite/quantum). Small-cap but confidently identified
+    via SEC EDGAR filings under this CIK.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1518461/000164117225001715/form10-k.htm
+  - https://www.amplitechgroup.com/INVESTOR-RELATIONS
+- canonical_issuer_id: AXP
+  legal_name: American Express Company
+  primary_ticker: AXP
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (New York)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000004962
+  other_regulator_id: null
+  ir_url: https://ir.americanexpress.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000004962&type=&dateb=&owner=include&count=40
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Large-cap, unambiguous. Dow 30 component. New York corporation.
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/?CIK=0000004962
+  - https://ir.americanexpress.com/
+- canonical_issuer_id: BAM
+  legal_name: Brookfield Asset Management Ltd.
+  primary_ticker: BAM
+  aliases: []
+  exchange: NYSE (also TSX)
+  country_of_incorporation: Canada (British Columbia)
+  reporting_jurisdiction: US / SEC + Canada TSX/SEDAR+ dual
+  sec_cik: 0001937926
+  other_regulator_id: Canadian reporting issuer (all provinces/territories); SEDAR+ profile
+  ir_url: https://bam.brookfield.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001937926&type=&dateb=&owner=include&count=40
+  issuer_type: foreign_private_issuer
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: Spun off from former Brookfield Asset Management Inc. in Dec 2022 as pure-play alternative asset
+    manager. BC-incorporated, foreign private issuer eligible but VOLUNTARILY files domestic Form 10-K/10-Q/8-K.
+    Distinct legal entity and CIK from BN — NOT a duplicate listing of BN.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1937926/000117184325001511/exh_991.htm
+  - https://bam.brookfield.com/reports-sec-filings/investor-document-center
+  - https://www.stocktitan.net/overview/BAM/
+- canonical_issuer_id: BKTI
+  legal_name: BK Technologies Corporation
+  primary_ticker: BKTI
+  aliases: []
+  exchange: NYSE American
+  country_of_incorporation: United States (Nevada)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000002186
+  other_regulator_id: null
+  ir_url: https://investors.bktechnologies.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000002186&type=&dateb=&owner=include&count=40
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Public-safety LMR radio/SaaS manufacturer, formerly RELM Wireless Corporation; 2019 holding-company
+    reorganization kept ticker BKTI on NYSE American.
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/index.html?cik=2186
+  - https://www.bktechnologies.com/bk-technologies-inc-announces-holding-company-reorganization-nyse-american-ticker-symbol-to-remain-bkti/
+- canonical_issuer_id: BN
+  legal_name: Brookfield Corporation
+  primary_ticker: BN
+  aliases: []
+  exchange: NYSE (also TSX)
+  country_of_incorporation: Canada (Ontario)
+  reporting_jurisdiction: US / SEC + Canada TSX/SEDAR+ dual
+  sec_cik: 0001001085
+  other_regulator_id: Canadian reporting issuer (all provinces/territories); SEDAR+ profile under predecessor
+    name Brookfield Asset Management Inc.
+  ir_url: https://bn.brookfield.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001001085&type=&dateb=&owner=include&count=40
+  issuer_type: foreign_private_issuer
+  expected_forms:
+  - 40-F
+  - 6-K
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: 'Formerly Brookfield Asset Management Inc. (TSX/NYSE: BAM/BAM.A); renamed Brookfield Corporation
+    and re-ticked to ''BN'' Dec 2022 when it spun off the asset-management business as the new standalone
+    Brookfield Asset Management Ltd. (ticker BAM, CIK 1937926 — see above). Ontario-incorporated FPI filing
+    40-F/6-K. Distinct issuer from BAM, same corporate lineage but NOT a duplicate listing.'
+  evidence_urls:
+  - https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001001085
+  - https://bn.brookfield.com/
+  - https://www.bamsec.com/companies/1001085/brookfield-corporation
+- canonical_issuer_id: BRK
+  legal_name: Berkshire Hathaway Inc.
+  primary_ticker: BRK-B
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001067983
+  other_regulator_id: null
+  ir_url: https://www.berkshirehathaway.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001067983&type=&dateb=&owner=include&count=40
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: 'Class B common stock of Berkshire Hathaway Inc., CIK 1067983, Delaware, Omaha NE. SEC EDGAR
+    ticker format uses dash: ''BRK-B'' not ''BRK.B'' -- normalized accordingly so lookups do not silently
+    fail. BRK.A (Class A) is a different share class of the identical filer/CIK; since BRK.A is not part
+    of this monitored universe, BRK.B is treated as VERIFIED_ACTIVE and monitored directly under canonical_issuer_id
+    ''BRK'' (not suppressed as a duplicate, because no other class of this issuer is being separately
+    tracked).'
+  evidence_urls:
+  - https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001067983&owner=include&count=40
+  - https://www.sec.gov/edgar/browse/?CIK=0001067983
+  - https://en.wikipedia.org/wiki/Berkshire_Hathaway
+- canonical_issuer_id: CPSH
+  legal_name: CPS Technologies Corporation
+  primary_ticker: CPSH
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000814676
+  other_regulator_id: null
+  ir_url: https://cpstechnologysolutions.com/investor-overview/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000814676&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: CPS Technologies Corp (formerly Ceramics Process Systems Corp), Delaware, HQ Norton MA.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/814676/000143774924007808/cpsh20231229_10k.htm
+  - https://cpstechnologysolutions.com/investor-overview/
+- canonical_issuer_id: CREX
+  legal_name: Creative Realities, Inc.
+  primary_ticker: CREX
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Minnesota)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001356093
+  other_regulator_id: null
+  ir_url: https://investors.cri.com/
+  filings_url: https://investors.cri.com/financials/sec-filings
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Digital signage/AdTech company, Louisville KY HQ, Minnesota-incorporated. Nasdaq-listed.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1356093/000143774923008631/crex20221231_10k.htm
+  - https://investors.cri.com/
+- canonical_issuer_id: CSU
+  legal_name: Constellation Software Inc.
+  primary_ticker: CSU
+  aliases: []
+  exchange: Toronto Stock Exchange (TSX)
+  country_of_incorporation: Canada (Ontario)
+  reporting_jurisdiction: Canada / SEDAR+ (OSC-regulated, TSX-listed)
+  sec_cik: null
+  other_regulator_id: SEDAR+ profile; regulated by Ontario Securities Commission
+  ir_url: https://www.csisoftware.com/
+  filings_url: https://www.sedarplus.ca/
+  issuer_type: foreign_non_sec
+  expected_forms:
+  - Annual Information Form (AIF)
+  - Annual Audited Financial Statements
+  - MD&A
+  - Management Information Circular
+  - Material Change Report
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Ontario-incorporated (1995), TSX-only primary listing. An EDGAR CIK (1113678) exists but only
+    from historical Form F-7 exchange-offer filings, not ongoing periodic reporting (no active 10-K/20-F/40-F)
+    — treated as not SEC-registered for periodic disclosure; monitor via SEDAR+ / csisoftware.com statutory
+    filings page.
+  evidence_urls:
+  - https://en.wikipedia.org/wiki/Constellation_Software
+  - https://www.sec.gov/Archives/edgar/data/1113678/000119312514275886/d757774df7.htm
+  - https://www.csisoftware.com/category/stat-filings
+  - https://www.osc.ca/en/securities-law/orders-rulings-decisions/constellation-software-inc-et-al
+- canonical_issuer_id: CVNA
+  legal_name: Carvana Co.
+  primary_ticker: CVNA
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001690820
+  other_regulator_id: null
+  ir_url: https://investors.carvana.com/
+  filings_url: https://www.sec.gov/edgar/browse/index.html?cik=1690820
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: Online used-car retailer, Delaware corporation, NYSE-listed.
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/index.html?cik=1690820
+- canonical_issuer_id: DAIO
+  legal_name: Data I/O Corporation
+  primary_ticker: DAIO
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Washington)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000351998
+  other_regulator_id: null
+  ir_url: https://www.dataio.com/investor-relations/sec-filings/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000351998&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Device programming/security deployment company, Redmond WA, Nasdaq since 1972.
+  evidence_urls:
+  - https://www.dataio.com/investor-relations/sec-filings/
+  - https://www.sec.gov/Archives/edgar/data/351998/000165495425010613/daio_8k.htm
+- canonical_issuer_id: DETX
+  legal_name: Liberty Defense Holdings, Ltd.
+  primary_ticker: DETX
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: Canada (British Columbia)
+  reporting_jurisdiction: US / SEC (Foreign Private Issuer) + Canada TSXV disclosure
+  sec_cik: 0001919776
+  other_regulator_id: 'Also trades TSXV: SCAN and OTCQB: LDDFF (same issuer, different markets)'
+  ir_url: https://www.libertydefense.com/investors/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001919776&type=20-F
+  issuer_type: foreign_private_issuer
+  expected_forms:
+  - 20-F
+  - 6-K
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Security/weapons-detection technology company (HEXWAVE), continued to British Columbia in 2020.
+    Completed Nasdaq listing under DETX around April 2026. Files as FPI (6-K current reports confirmed).
+    Also on TSXV (SCAN) / OTCQB (LDDFF) — same issuer's other markets, not separate issuers in this universe
+    (only DETX is in scope).
+  evidence_urls:
+  - https://www.stocktitan.net/overview/DETX/
+  - https://www.sec.gov/Archives/edgar/data/0001919776/000110465926087846/tm2621443d1_ex99-1.htm
+- canonical_issuer_id: DRT
+  legal_name: DIRTT Environmental Solutions Ltd.
+  primary_ticker: DRT
+  aliases:
+  - DRTTF
+  exchange: Toronto Stock Exchange (TSX)
+  country_of_incorporation: Canada (Alberta)
+  reporting_jurisdiction: Canada / SEDAR+ + US / SEC (domestic-style 10-K filer)
+  sec_cik: '0001340476'
+  other_regulator_id: SEDAR+ issuer profile (DIRTT Environmental Solutions Ltd.)
+  ir_url: https://www.dirtt.com/investors/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001340476&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: PRIMARY/CANONICAL listing for the DRT/DRTTF issuer pair. Alberta-incorporated but elected NOT
+    to be treated as a foreign private issuer for SEC purposes -- files domestic-style 10-K/10-Q/8-K (Form
+    10-12B registration), confirmed via multiple EDGAR filings. Dual-reports under Canadian SEDAR+ continuous
+    disclosure and US SEC. Primary listing TSX as 'DRT'; also quoted OTC in the US as 'DRTTF' (same common
+    shares -- see DRTTF entry, DUPLICATE_LISTING). Historically also traded Nasdaq as 'DRTT' (three T's,
+    delisted).
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1340476/000119312520048711/d845228d10k.htm
+  - https://www.sec.gov/Archives/edgar/data/1340476/000095017023003814/drtt-20221231.htm
+  - https://www.sec.gov/Archives/edgar/data/1340476/000119312519250806/d664052d1012b.htm
+  - https://www.tradingview.com/symbols/TSX-DRT/
+- canonical_issuer_id: FLNT
+  legal_name: Fluent, Inc.
+  primary_ticker: FLNT
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001460329
+  other_regulator_id: null
+  ir_url: https://investors.fluentco.com/
+  filings_url: https://www.sec.gov/edgar/browse/?CIK=1460329
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Commerce media/performance marketing company, NY HQ, Delaware-incorporated (formerly Tiger Media/IDI/Cogint,
+    renamed Fluent 2018).
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1460329/000143774923006714/flnt20221231_10k.htm
+  - https://investors.fluentco.com/static-files/62a6c3d4-89d0-4d61-b572-aba540749f70
+- canonical_issuer_id: GPGI
+  legal_name: GPGI, Inc. (formerly CompoSecure, Inc.)
+  primary_ticker: GPGI
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001823144
+  other_regulator_id: null
+  ir_url: https://gpgi.com/
+  filings_url: https://www.sec.gov/edgar/browse/?CIK=1823144
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: Same legal entity/CIK 1823144 as former 'CompoSecure, Inc.' -- began trading as 'GPGI' on NYSE
+    Jan 23, 2026 after previously trading as 'CMPO', following evolution into a multi-business permanent-capital
+    platform. Not a new issuer or duplicate listing.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1823144/000162828026017266/cmpo-20251231.htm
+  - https://www.nasdaq.com/press-release/gpgi-inc-completes-rebrand-and-starts-trading-gpgi-nyse-2026-01-23
+- canonical_issuer_id: INLX
+  legal_name: Intellinetics, Inc.
+  primary_ticker: INLX
+  aliases: []
+  exchange: NYSE American
+  country_of_incorporation: United States (Nevada)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001081745
+  other_regulator_id: null
+  ir_url: https://ir.intellinetics.com/
+  filings_url: https://ir.intellinetics.com/sec-filings/all-sec-filings
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Digital transformation / content management company, Nevada holding company, HQ Ohio. Uplisted
+    from OTC to NYSE American Sept 9, 2022, ticker unchanged. Distinct from Intellicheck (IDN).
+  evidence_urls:
+  - https://ir.intellinetics.com/company-information
+  - https://www.sec.gov/Archives/edgar/data/1081745/000149315221007156/form10-k.htm
+- canonical_issuer_id: INTT
+  legal_name: inTEST Corporation
+  primary_ticker: INTT
+  aliases: []
+  exchange: NYSE American
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0001036262'
+  other_regulator_id: null
+  ir_url: https://ir.intest.com/
+  filings_url: https://www.intest.com/sec-filings
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Test/process technology solutions provider (semiconductor, auto/EV, defense/aerospace, life sciences).
+    Delaware since 1997.
+  evidence_urls:
+  - https://ir.intest.com/
+  - https://www.sec.gov/Archives/edgar/data/1036262/000103626226000012/intt-20251231.htm
+- canonical_issuer_id: INVE
+  legal_name: Identiv, Inc.
+  primary_ticker: INVE
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0001036044'
+  other_regulator_id: null
+  ir_url: https://ir.identiv.com/
+  filings_url: https://ir.identiv.com/company-information
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Security technology / IoT and RFID company, HQ Fremont/Santa Ana CA, Delaware incorporated.
+  evidence_urls:
+  - https://ir.identiv.com/company-information/faq
+  - https://www.sec.gov/edgar/browse/?CIK=0001036044
+- canonical_issuer_id: IVFH
+  legal_name: Innovative Food Holdings, Inc.
+  primary_ticker: IVFH
+  aliases: []
+  exchange: OTCQB
+  country_of_incorporation: United States (Florida)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0000312257'
+  other_regulator_id: Commission File No. 000-09376
+  ir_url: https://investors.ivfh.com/
+  filings_url: https://www.ivfh.com/sec-filings
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Specialty/gourmet food distribution for foodservice channel, Florida corp. Trades OTCQB but is
+    a full SEC domestic reporting filer.
+  evidence_urls:
+  - https://www.ivfh.com/
+  - https://www.sec.gov/edgar/browse/?CIK=0000312257
+- canonical_issuer_id: JETMF
+  legal_name: Global Crossing Airlines Group Inc.
+  primary_ticker: JETMF
+  aliases:
+  - JET
+  exchange: OTCQB (US)
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001846084
+  other_regulator_id: null
+  ir_url: https://investors.globalairlinesgroup.com/
+  filings_url: https://investors.globalairlinesgroup.com/sec-filings
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: CANONICAL record for Global Crossing Airlines Group Inc. (GlobalX), Miami-based US Part 121 ACMI/charter
+    airline. Delaware incorporated, domestic SEC filer (10-K/10-Q/8-K), CIK 1846084. Same underlying issuer
+    as JET (NEO Exchange/Cboe Canada) -- JET marked DUPLICATE_LISTING/alias. FY2025 10-K filed 2026 confirms
+    active reporting.
+  evidence_urls:
+  - https://investors.globalairlinesgroup.com/sec-filings
+  - https://www.sec.gov/Archives/edgar/data/1846084/000119312526093148/jetmf-20251231.htm
+- canonical_issuer_id: KWY
+  legal_name: Kingsway Corporation (formerly Kingsway Financial Services Inc.)
+  primary_ticker: KWY
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0001072627'
+  other_regulator_id: null
+  ir_url: https://kingsway-financial.com/investor-relations/
+  filings_url: https://kingsway-financial.com/document_type/investor-relations/
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Search-fund holding company, HQ Chicago/Itasca IL. Originally Ontario insurer, redomiciled Delaware
+    effective Dec 31, 2018. Renamed from Kingsway Financial Services Inc (ticker KFS) to Kingsway Corporation
+    (ticker KWY) on NYSE effective May 19, 2026 -- same CIK; KFS is a retired alias ticker for the same
+    issuer.
+  evidence_urls:
+  - https://www.tipranks.com/news/company-announcements/kingsway-rebrands-as-kingsway-corporation-debuts-ticker-kwy
+  - https://www.sec.gov/edgar/browse/index.html?cik=1072627
+- canonical_issuer_id: LEGH
+  legal_name: Legacy Housing Corporation
+  primary_ticker: LEGH
+  aliases: []
+  exchange: Nasdaq Global Select Market
+  country_of_incorporation: United States (Texas)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001436208
+  other_regulator_id: null
+  ir_url: https://investors.legacyhousingcorp.com/
+  filings_url: https://investors.legacyhousingcorp.com/financial-information/sec-filings
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Manufactured/tiny-home builder, IPO Dec 2018, Texas corp, HQ Bedford TX.
+  evidence_urls:
+  - https://investors.legacyhousingcorp.com/corporate-profile
+  - https://www.sec.gov/edgar/browse/index.html?cik=1436208
+- canonical_issuer_id: LGL
+  legal_name: The LGL Group, Inc.
+  primary_ticker: LGL
+  aliases: []
+  exchange: NYSE American
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0000061004'
+  other_regulator_id: null
+  ir_url: https://www.lglgroup.com/investor-relations
+  filings_url: https://www.lglgroup.com/annual-reports-and-proxy-statements
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Time & frequency instruments + Merchant Investment segment; HQ Orlando FL. Incorporated Indiana
+    1928, reincorporated Delaware 2007. Parent of MPTI (M-tron Industries) spinoff.
+  evidence_urls:
+  - https://www.lglgroup.com/investor-relations
+  - https://www.sec.gov/edgar/browse/index.html?cik=61004
+- canonical_issuer_id: LMN
+  legal_name: Lumine Group Inc.
+  primary_ticker: LMN
+  aliases: []
+  exchange: TSX Venture Exchange (TSXV)
+  country_of_incorporation: Canada
+  reporting_jurisdiction: Canada / SEDAR+ (not SEC-registered)
+  sec_cik: null
+  other_regulator_id: null
+  ir_url: https://www.luminegroup.com/investor-relations/
+  filings_url: https://www.luminegroup.com/statutory-filings/
+  issuer_type: foreign_non_sec
+  expected_forms:
+  - Annual Audited Financial Statements
+  - Interim Financial Statements
+  - MD&A
+  - Material Change Reports
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Spun off from Topicus/Constellation Software; vertical-market communications/media software M&A.
+    Trades on TSXV despite multi-billion-CAD market cap. Not SEC-registered; monitor via SEDAR+ / company
+    statutory filings page.
+  evidence_urls:
+  - https://stockanalysis.com/quote/tsxv/LMN/
+  - https://www.luminegroup.com/statutory-filings/
+- canonical_issuer_id: LQDA
+  legal_name: Liquidia Corporation
+  primary_ticker: LQDA
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001819576
+  other_regulator_id: null
+  ir_url: https://liquidia.com/investors/overview
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001819576
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Biopharmaceutical company (YUTREPIA). Straightforward domestic SEC filer.
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/index.html?cik=1819576
+  - https://liquidia.com/investors/overview
+- canonical_issuer_id: MCHX
+  legal_name: Marchex, Inc.
+  primary_ticker: MCHX
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0001224133'
+  other_regulator_id: null
+  ir_url: https://investors.marchex.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?CIK=0001224133
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: Conversation-intelligence/call-analytics company, Seattle WA.
+  evidence_urls:
+  - https://www.sec.gov/cgi-bin/browse-edgar?CIK=0001224133
+  - https://www.nasdaq.com/market-activity/stocks/mchx
+- canonical_issuer_id: MOB
+  legal_name: Mobilicom Limited
+  primary_ticker: MOB
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: Australia (parent registrant); Israeli operating subsidiary
+  reporting_jurisdiction: US / SEC (foreign private issuer)
+  sec_cik: 0001898643
+  other_regulator_id: null
+  ir_url: https://ir.mobilicom.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?CIK=1898643&action=getcompany
+  issuer_type: foreign_private_issuer
+  expected_forms:
+  - 20-F
+  - 6-K
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Registrant incorporated Australia 2017 to acquire Israeli operating subsidiary (drone/robotics
+    cybersecurity). Files 20-F/6-K as FPI. Also historically dual-listed on ASX.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1898643/000121390026032915/ea0281668-20f_mobilicom.htm
+  - https://ir.mobilicom.com/
+- canonical_issuer_id: MODD
+  legal_name: Modular Medical, Inc.
+  primary_ticker: MODD
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Nevada)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001074871
+  other_regulator_id: null
+  ir_url: https://ir.modular-medical.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001074871
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: San Diego insulin-patch-pump (Pivot) company. Completed 1-for-30 reverse split March 2026 to
+    maintain Nasdaq listing; still actively trading/filing.
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/?CIK=0001074871
+  - https://ir.modular-medical.com/
+- canonical_issuer_id: MPTI
+  legal_name: M-tron Industries, Inc.
+  primary_ticker: MPTI
+  aliases: []
+  exchange: NYSE American
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001902314
+  other_regulator_id: null
+  ir_url: https://ir.mtronpti.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?CIK=0001902314
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Frequency/spectrum control products maker, spun off from The LGL Group in 2023 as an independent
+    public company -- distinct SEC registrant from LGL, not an alias.
+  evidence_urls:
+  - https://www.sec.gov/cgi-bin/browse-edgar?CIK=0001902314
+  - https://ir.mtronpti.com/
+- canonical_issuer_id: NBIS
+  legal_name: Nebius Group N.V.
+  primary_ticker: NBIS
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: Netherlands
+  reporting_jurisdiction: US / SEC (foreign private issuer)
+  sec_cik: 0001513845
+  other_regulator_id: null
+  ir_url: https://nebius.com/investor-hub
+  filings_url: https://www.sec.gov/edgar/browse/?CIK=1513845
+  issuer_type: foreign_private_issuer
+  expected_forms:
+  - 20-F
+  - 6-K
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Formerly Yandex N.V.; renamed Nebius Group N.V. August 2024. Dutch incorporation confirmed via
+    SEC filings; AI-infrastructure company (also Avride, Toloka, TripleTen, ClickHouse stake). Files 20-F/6-K
+    as FPI.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1513845/000110465926052948/nbis-20251231x20f.htm
+  - https://nebius.com/investor-hub
+- canonical_issuer_id: NMTC
+  legal_name: NeuroOne Medical Technologies Corporation
+  primary_ticker: NMTC
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001500198
+  other_regulator_id: null
+  ir_url: https://nmtc1.com/investors
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?CIK=1500198&action=getcompany
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-K/A
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: NOT the 'New Markets Tax Credit' program -- verified as NeuroOne Medical Technologies Corp, neuro-device
+    (cEEG/sEEG) maker, Eden Prairie MN, Nasdaq since 2021. Delaware corp, originally Nevada shell reincorporated
+    2017.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1500198/000121390024109524/ea0224514-10k_neuroon.htm
+  - https://nmtc1.com/investors
+- canonical_issuer_id: PDEX
+  legal_name: Pro-Dex, Inc.
+  primary_ticker: PDEX
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Colorado)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000788920
+  other_regulator_id: null
+  ir_url: https://www.pro-dex.com/investors
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=788920&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Irvine CA-based surgical/dental powered-instrument maker; fiscal year ends June 30.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/788920/000119312512389350/d357283d10k.htm
+  - https://www.pro-dex.com/investors
+- canonical_issuer_id: RDNW
+  legal_name: RideNow Group, Inc.
+  primary_ticker: RDNW
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Nevada)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001596961
+  other_regulator_id: null
+  ir_url: https://investors.ridenow.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001596961&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: class_share
+  monitoring_enabled: true
+  notes: Formerly RumbleOn, Inc. (ticker RMBL); rebranded RideNow Group, ticker changed to RDNW effective
+    Aug 13, 2025, same CIK. RDNW is Class B common stock under a dual-class structure, still common equity.
+  evidence_urls:
+  - https://investors.ridenow.com/rumbleon-rebrands-as-ridenow-group-announces-hq-move-and-new-structure-for-dealership-operations/
+  - https://www.sec.gov/Archives/edgar/data/1596961/000159696126000015/rdnw-20251231.htm
+- canonical_issuer_id: RMCF
+  legal_name: Rocky Mountain Chocolate Factory, Inc.
+  primary_ticker: RMCF
+  aliases: []
+  exchange: Nasdaq Capital Market
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0001616262'
+  other_regulator_id: null
+  ir_url: https://ir.rmcf.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001616262&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: 'Had well-documented Nasdaq listing-compliance and going-concern issues in 2022-2023 (leadership
+    turmoil, late filings). As of 2026 appears current: FY2026 10-K and Q1 10-Q on EDGAR. Recommend elevated/close
+    monitoring given filing-delinquency history.'
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/0001616262/000119312526248296/rmcf-20260228.htm
+  - https://ir.rmcf.com/
+- canonical_issuer_id: SANG
+  legal_name: Sangoma Technologies Corporation
+  primary_ticker: SANG
+  aliases: []
+  exchange: Nasdaq (dual-listed TSX under STC)
+  country_of_incorporation: Canada (Ontario)
+  reporting_jurisdiction: Canada / US (foreign private issuer, MJDS)
+  sec_cik: 0001753368
+  other_regulator_id: SEDAR+ filer (OSC principal regulator)
+  ir_url: https://sangoma.com/company/investor-relations/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001753368&type=40-F
+  issuer_type: foreign_private_issuer
+  expected_forms:
+  - 40-F
+  - 6-K
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: 'Ontario communications software company; MJDS foreign private issuer filing 40-F/6-K. Dual-listed
+    Nasdaq (SANG) and TSX (STC) -- same legal entity/CIK. IMPORTANT: TSX ticker ''STC'' for this company
+    is unrelated to the separately-monitored US ticker STC (Stewart Information Services Corp, NYSE) --
+    do not conflate the two.'
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/index.html?cik=1753368
+  - https://sangoma.com/company/investor-relations/
+- canonical_issuer_id: SEG
+  legal_name: Seaport Entertainment Group Inc.
+  primary_ticker: SEG
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0002009684
+  other_regulator_id: null
+  ir_url: https://ir.seaportentertainment.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002009684&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Spun off from Howard Hughes Holdings Inc. July 2024 (entertainment/real estate assets NYC and
+    Las Vegas). Began trading NYSE American under SEG Aug 2024, uplisted to NYSE June 30, 2025.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/2009684/000155837025002600/seg-20241231x10k.htm
+  - https://ir.seaportentertainment.com/
+- canonical_issuer_id: SOTK
+  legal_name: Sono-Tek Corporation
+  primary_ticker: SOTK
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (New York)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000806172
+  other_regulator_id: null
+  ir_url: https://www.sono-tek.com/about-us/investors/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000806172&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Ultrasonic coating systems manufacturer, incorporated 1975, Milton NY.
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/806172/000117152024000261/sotk2024-annualreport.pdf
+  - https://www.sono-tek.com/about-us/investors/
+- canonical_issuer_id: STC
+  legal_name: Stewart Information Services Corporation
+  primary_ticker: STC
+  aliases: []
+  exchange: NYSE
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000094344
+  other_regulator_id: null
+  ir_url: https://investors.stewart.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000094344&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: 'Founded 1893, Houston-based title insurance/real estate services, NYSE:STC. COLLISION NOTE:
+    ''STC'' is also the Toronto Stock Exchange ticker for Sangoma Technologies (this universe''s SANG)
+    -- an unrelated company. Resolved STC to Stewart Information Services as the SEC-registered domestic
+    issuer using this exact symbol; treat STC and SANG as distinct, unrelated issuers.'
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/94344/000119312512109948/d278171d10k.htm
+  - https://investors.stewart.com/overview/default.aspx
+- canonical_issuer_id: TGEN
+  legal_name: Tecogen Inc.
+  primary_ticker: TGEN
+  aliases: []
+  exchange: NYSE American
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: '0001537435'
+  other_regulator_id: null
+  ir_url: https://ir.tecogen.com/
+  filings_url: https://www.sec.gov/edgar/browse/?CIK=0001537435
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Cogeneration (CHP) products designer/manufacturer, Delaware corp (organized 2000), North Billerica
+    MA. Listed NYSE American (not Nasdaq).
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/?CIK=0001537435
+  - https://ir.tecogen.com/stock-data
+- canonical_issuer_id: TLF
+  legal_name: Tandy Leather Factory, Inc.
+  primary_ticker: TLF
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Delaware)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000909724
+  other_regulator_id: null
+  ir_url: https://tandyleather.irpass.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000909724&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: 'Delisted from Nasdaq Aug 2020 for non-compliance during a financial restatement, relisted on
+    Nasdaq under TLF starting Sept 7, 2022 (same CIK 909724). Currently active: FY2025 and Q1 2026 results
+    reported.'
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/909724/000114036125041386/ef20054978_10q.htm
+  - https://tandyleather.irpass.com/News_Releases
+- canonical_issuer_id: UTMD
+  legal_name: Utah Medical Products, Inc.
+  primary_ticker: UTMD
+  aliases: []
+  exchange: Nasdaq Global Market
+  country_of_incorporation: United States (Utah)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0000706698
+  other_regulator_id: null
+  ir_url: http://www.utahmed.com/investor-relations.html
+  filings_url: https://www.sec.gov/edgar/browse/?CIK=0000706698
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Women's-health/obstetrics/BP-monitoring medical device maker, ticker UTMD unchanged for decades.
+  evidence_urls:
+  - https://www.sec.gov/edgar/browse/?CIK=0000706698
+  - http://www.utahmed.com/investor-relations.html
+- canonical_issuer_id: XPEL
+  legal_name: XPEL, Inc.
+  primary_ticker: XPEL
+  aliases: []
+  exchange: Nasdaq
+  country_of_incorporation: United States (Nevada)
+  reporting_jurisdiction: US / SEC
+  sec_cik: 0001767258
+  other_regulator_id: null
+  ir_url: https://investor.xpel.com/
+  filings_url: https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001767258&type=10-K
+  issuer_type: domestic
+  expected_forms:
+  - 10-K
+  - 10-Q
+  - 8-K
+  - DEF 14A
+  active_status: active
+  security_type: common_stock
+  monitoring_enabled: true
+  notes: Nevada-incorporated (2003) protective-film/coatings company (paint protection film, window film).
+  evidence_urls:
+  - https://www.sec.gov/Archives/edgar/data/1767258/000176725825000008/xpel-20241231.htm
+  - https://investor.xpel.com/overview/default.aspx
