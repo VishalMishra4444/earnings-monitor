@@ -53,6 +53,18 @@ def choose_report_kind(event: EarningsEvent) -> str:
     return "filing_alert"
 
 
+# Which EarningsEvent field a given report kind's output is stored in. The
+# two full-length templates ("full_earnings_report") land in the full-report
+# field; both pre-filing tiers ("filing_alert", "earnings_flash") land in
+# the flash field, since they're both the fast, pre-periodic-filing summary
+# the pipeline sends before FILING_COMPLETE.
+_KIND_TO_EVENT_FIELD = {
+    "filing_alert": "flash_report_markdown",
+    "earnings_flash": "flash_report_markdown",
+    "full_earnings_report": "full_report_markdown",
+}
+
+
 class ReportGenerator:
     def __init__(self, llm_client: LlmClient, prompts_dir: Path) -> None:
         self._llm_client = llm_client
@@ -71,7 +83,10 @@ class ReportGenerator:
         source_documents: dict[str, ParsedDocument],
         kind: str | None = None,
     ) -> str:
-        """Generate a Markdown report for one earnings event.
+        """Generate a Markdown report for one earnings event and store it on
+        the event's `flash_report_markdown` or `full_report_markdown` field,
+        depending on `kind` (auto-selected from the event's filings if not
+        given explicitly).
 
         `source_documents` maps a Filing.url to its parsed text/tables, so
         the prompt can cite specific source material and the validator can
@@ -97,6 +112,5 @@ class ReportGenerator:
         )
 
         markdown = self._llm_client.complete(system=system, prompt=prompt)
-        event.report_markdown = markdown
-        event.report_kind = kind
+        setattr(event, _KIND_TO_EVENT_FIELD[kind], markdown)
         return markdown

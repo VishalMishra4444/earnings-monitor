@@ -25,6 +25,7 @@ issuers:
   - https://sec.report/Ticker/AIRT
   - https://airt.com/investors/stock-information/
   - https://www.sec.gov/edgar/browse/?CIK=0000353184
+  fiscal_year_end_month: 3
 - canonical_issuer_id: ALCO
   legal_name: Alico, Inc.
   primary_ticker: ALCO
@@ -50,6 +51,7 @@ issuers:
   - https://ir.alicoinc.com/
   - https://www.sec.gov/edgar/browse/index.html?cik=3545
   - https://en.wikipedia.org/wiki/Alico,_Inc.
+  fiscal_year_end_month: 8
 - canonical_issuer_id: AMPG
   legal_name: AmpliTech Group, Inc.
   primary_ticker: AMPG
@@ -864,6 +866,7 @@ issuers:
   evidence_urls:
   - https://www.sec.gov/Archives/edgar/data/788920/000119312512389350/d357283d10k.htm
   - https://www.pro-dex.com/investors
+  fiscal_year_end_month: 6
 - canonical_issuer_id: RDNW
   legal_name: RideNow Group, Inc.
   primary_ticker: RDNW
@@ -915,6 +918,7 @@ issuers:
   evidence_urls:
   - https://www.sec.gov/Archives/edgar/data/0001616262/000119312526248296/rmcf-20260228.htm
   - https://ir.rmcf.com/
+  fiscal_year_end_month: 2
 - canonical_issuer_id: SANG
   legal_name: Sangoma Technologies Corporation
   primary_ticker: SANG

@@ -18,26 +18,15 @@ from pathlib import Path
 from jinja2 import Template
 
 from src.document_parser import ParsedDocument
-from src.models import EarningsEvent, ReportValidationIssue, ReportValidationResult
+from src.filing_classifier import extract_significant_numbers
+from src.models import ReportValidationIssue, ReportValidationResult
 from src.report_generator import LlmClient
-
-_NUMBER_PATTERN = re.compile(r"\$?\d[\d,]*(?:\.\d+)?%?")
-_MIN_DIGITS_TO_CHECK = 3  # ignore small numbers like "10-K", "Q3", list markers
-
-
-def _significant_numbers(text: str) -> set[str]:
-    numbers = set()
-    for match in _NUMBER_PATTERN.findall(text):
-        digits = re.sub(r"[^\d]", "", match)
-        if len(digits) >= _MIN_DIGITS_TO_CHECK:
-            numbers.add(match)
-    return numbers
 
 
 def check_numeric_grounding(report_markdown: str, source_documents: dict[str, ParsedDocument]) -> list[ReportValidationIssue]:
     combined_source_text = " ".join(doc.text for doc in source_documents.values())
-    source_numbers = _significant_numbers(combined_source_text)
-    report_numbers = _significant_numbers(report_markdown)
+    source_numbers = extract_significant_numbers(combined_source_text)
+    report_numbers = extract_significant_numbers(report_markdown)
 
     ungrounded = sorted(report_numbers - source_numbers)
     return [
@@ -74,16 +63,16 @@ class ReportValidator:
         return _parse_fact_checker_response(response)
 
     def validate(
-        self, event: EarningsEvent, source_documents: dict[str, ParsedDocument]
+        self, report_markdown: str | None, source_documents: dict[str, ParsedDocument]
     ) -> ReportValidationResult:
-        if not event.report_markdown:
+        if not report_markdown:
             return ReportValidationResult(
                 passed=False,
                 issues=[ReportValidationIssue(claim="", reason="No report to validate.", severity="blocking")],
             )
 
-        issues = check_numeric_grounding(event.report_markdown, source_documents)
-        issues.extend(self._fact_check_with_llm(event.report_markdown, source_documents))
+        issues = check_numeric_grounding(report_markdown, source_documents)
+        issues.extend(self._fact_check_with_llm(report_markdown, source_documents))
 
         passed = not any(issue.severity == "blocking" for issue in issues)
         return ReportValidationResult(passed=passed, issues=issues)

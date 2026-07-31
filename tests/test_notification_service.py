@@ -1,4 +1,5 @@
 import smtplib
+from datetime import date
 
 import pytest
 
@@ -55,38 +56,43 @@ def make_issuer() -> Issuer:
 
 
 def make_event() -> EarningsEvent:
-    event = EarningsEvent(issuer_id="ACME", fiscal_period_label="Q1 FY2026")
-    event.report_markdown = "# Report body"
-    return event
+    return EarningsEvent(
+        issuer_id="ACME",
+        period_end_date=date(2026, 3, 31),
+        fiscal_year=2026,
+        fiscal_quarter=1,
+        fiscal_period_label="Q1 FY2026",
+        flash_report_markdown="# Flash body",
+        full_report_markdown="# Full report body",
+    )
 
 
-def test_send_report_skips_when_no_recipients(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    service = NotificationService(
+def make_service(**overrides) -> NotificationService:
+    defaults = dict(
         smtp_host="smtp.example.com", smtp_port=587, smtp_username="", smtp_password="",
         smtp_use_tls=True, email_from="alerts@example.com",
     )
-    service.send_report(make_issuer(), make_event(), recipients=[])
+    defaults.update(overrides)
+    return NotificationService(**defaults)
+
+
+def test_send_flash_skips_when_no_recipients(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    make_service().send_flash(make_issuer(), make_event(), recipients=[])
     assert FakeSmtp.instances == []
 
 
-def test_send_report_dry_run_does_not_connect(monkeypatch):
+def test_send_flash_dry_run_does_not_connect(monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    service = NotificationService(
-        smtp_host="smtp.example.com", smtp_port=587, smtp_username="", smtp_password="",
-        smtp_use_tls=True, email_from="alerts@example.com", dry_run=True,
-    )
-    service.send_report(make_issuer(), make_event(), recipients=["research@example.com"])
+    make_service(dry_run=True).send_flash(make_issuer(), make_event(), recipients=["research@example.com"])
     assert FakeSmtp.instances == []
 
 
-def test_send_report_sends_via_smtp_with_tls_and_login(monkeypatch):
+def test_send_flash_sends_via_smtp_with_tls_and_login(monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    service = NotificationService(
-        smtp_host="smtp.example.com", smtp_port=587, smtp_username="user", smtp_password="pass",
-        smtp_use_tls=True, email_from="alerts@example.com",
-    )
-    service.send_report(make_issuer(), make_event(), recipients=["research@example.com"])
+    service = make_service(smtp_username="user", smtp_password="pass")
+
+    service.send_flash(make_issuer(), make_event(), recipients=["research@example.com"])
 
     assert len(FakeSmtp.instances) == 1
     smtp = FakeSmtp.instances[0]
@@ -96,4 +102,35 @@ def test_send_report_sends_via_smtp_with_tls_and_login(monkeypatch):
     from_addr, to_addrs, message = smtp.sent[0]
     assert from_addr == "alerts@example.com"
     assert to_addrs == ["research@example.com"]
-    assert "Report body" in message
+    assert "Flash body" in message
+
+
+def test_send_full_report_uses_full_report_markdown(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    make_service().send_full_report(make_issuer(), make_event(), recipients=["research@example.com"])
+
+    assert len(FakeSmtp.instances) == 1
+    _, _, message = FakeSmtp.instances[0].sent[0]
+    assert "Full report body" in message
+    assert "Flash body" not in message
+
+
+def test_send_correction_includes_summary_and_correction_tag(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    make_service().send_correction(
+        make_issuer(), make_event(), recipients=["research@example.com"],
+        correction_summary="Revenue was restated from $10M to $11M.",
+    )
+
+    assert len(FakeSmtp.instances) == 1
+    subject_line = [line for line in FakeSmtp.instances[0].sent[0][2].splitlines() if line.startswith("Subject:")][0]
+    assert "CORRECTION" in subject_line
+    assert "Revenue was restated" in FakeSmtp.instances[0].sent[0][2]
+
+
+def test_send_test_email_delivers_to_recipients(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    make_service().send_test_email(["research@example.com"])
+
+    assert len(FakeSmtp.instances) == 1
+    assert FakeSmtp.instances[0].sent[0][1] == ["research@example.com"]

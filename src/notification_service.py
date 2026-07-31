@@ -41,20 +41,46 @@ class NotificationService:
         self._max_retries = max_retries
         self._dry_run = dry_run
 
-    def send_report(self, issuer: Issuer, event: EarningsEvent, recipients: list[str]) -> None:
+    def send_flash(self, issuer: Issuer, event: EarningsEvent, recipients: list[str]) -> None:
+        subject = f"[Earnings Flash] {issuer.legal_name} ({issuer.primary_ticker}) — {event.fiscal_period_label}"
+        self._send_markdown(subject, event.flash_report_markdown or "", recipients)
+
+    def send_full_report(self, issuer: Issuer, event: EarningsEvent, recipients: list[str]) -> None:
+        subject = f"[Earnings Report] {issuer.legal_name} ({issuer.primary_ticker}) — {event.fiscal_period_label}"
+        self._send_markdown(subject, event.full_report_markdown or "", recipients)
+
+    def send_correction(
+        self, issuer: Issuer, event: EarningsEvent, recipients: list[str], correction_summary: str
+    ) -> None:
+        subject = (
+            f"[CORRECTION] {issuer.legal_name} ({issuer.primary_ticker}) — {event.fiscal_period_label}"
+        )
+        body = (
+            f"An amended filing materially changed a previously reported figure or disclosure "
+            f"for {issuer.legal_name} ({event.fiscal_period_label}).\n\n{correction_summary}"
+        )
+        self._send_markdown(subject, body, recipients)
+
+    def send_test_email(self, recipients: list[str]) -> None:
+        self._send_markdown(
+            "[Earnings Monitor] Test email",
+            "This is a test email from earnings-monitor confirming SMTP delivery is working.",
+            recipients,
+        )
+
+    def _send_markdown(self, subject: str, body: str, recipients: list[str]) -> None:
         if not recipients:
-            logger.warning("no recipients configured; skipping send for %s", issuer.canonical_issuer_id)
+            logger.warning("no recipients configured; skipping send: %s", subject)
             return
 
-        subject = f"[Earnings Monitor] {issuer.legal_name} ({issuer.primary_ticker}) — {event.fiscal_period_label}"
         message = MIMEMultipart("alternative")
         message["Subject"] = subject
         message["From"] = self._email_from
         message["To"] = ", ".join(recipients)
-        message.attach(MIMEText(event.report_markdown or "", "plain"))
+        message.attach(MIMEText(body, "plain"))
 
         if self._dry_run:
-            logger.info("DRY_RUN enabled; not sending email for %s: %s", issuer.canonical_issuer_id, subject)
+            logger.info("DRY_RUN enabled; not sending email: %s", subject)
             return
 
         self._send_with_retry(message, recipients)

@@ -14,15 +14,32 @@ from typing import Iterator, Optional, Protocol
 
 from src.models import EarningsEvent, EarningsEventStatus, Filing
 
+# Reserved issuer_id used for the application-wide polling-cadence
+# checkpoint (see scheduler.py), which isn't tied to any one issuer.
+GLOBAL_SCHEDULER_ISSUER_ID = "__global__"
+GLOBAL_SCHEDULER_SOURCE = "scheduler"
+
 
 class StateStore(Protocol):
     def has_seen_filing(self, dedupe_key: str) -> bool: ...
 
     def record_filing_seen(self, filing: Filing) -> None: ...
 
-    def get_event(self, issuer_id: str, fiscal_period_label: str) -> Optional[EarningsEvent]: ...
+    def get_filing_by_accession(self, accession_number: str) -> Optional[Filing]: ...
+
+    def has_seen_content_hash(self, sha256_hash: str) -> bool: ...
+
+    def record_content_hash(self, sha256_hash: str, issuer_id: str, url: str) -> None: ...
+
+    def get_event(self, issuer_id: str, period_end_date_iso: str) -> Optional[EarningsEvent]: ...
+
+    def get_event_by_key(self, event_key: str) -> Optional[EarningsEvent]: ...
 
     def upsert_event(self, event: EarningsEvent) -> None: ...
+
+    def list_events_by_status(self, statuses: list[EarningsEventStatus]) -> list[EarningsEvent]: ...
+
+    def list_all_events(self) -> list[EarningsEvent]: ...
 
     def get_last_checked(self, issuer_id: str, source: str) -> Optional[str]: ...
 
@@ -37,17 +54,28 @@ CREATE TABLE IF NOT EXISTS seen_filings (
     issuer_id TEXT NOT NULL,
     source TEXT NOT NULL,
     url TEXT NOT NULL,
+    accession_number TEXT,
+    sha256_hash TEXT,
+    payload_json TEXT NOT NULL,
     filed_at TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_seen_filings_accession ON seen_filings (accession_number);
+
+CREATE TABLE IF NOT EXISTS content_hashes (
+    sha256_hash TEXT PRIMARY KEY,
+    issuer_id TEXT NOT NULL,
+    url TEXT NOT NULL,
     recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS earnings_events (
     issuer_id TEXT NOT NULL,
-    fiscal_period_label TEXT NOT NULL,
+    period_end_date TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     status TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (issuer_id, fiscal_period_label)
+    PRIMARY KEY (issuer_id, period_end_date)
 );
 
 CREATE TABLE IF NOT EXISTS source_checkpoints (
@@ -90,39 +118,95 @@ class SqliteStateStore:
         with self._cursor() as cur:
             cur.execute(
                 """
-                INSERT OR IGNORE INTO seen_filings (dedupe_key, issuer_id, source, url, filed_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO seen_filings
+                    (dedupe_key, issuer_id, source, url, accession_number, sha256_hash, payload_json, filed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (filing.dedupe_key(), filing.issuer_id, filing.source, filing.url, filing.filed_at.isoformat()),
+                (
+                    filing.dedupe_key(),
+                    filing.issuer_id,
+                    filing.source,
+                    filing.url,
+                    filing.accession_number,
+                    filing.sha256_hash,
+                    filing.model_dump_json(),
+                    filing.filed_at.isoformat(),
+                ),
             )
 
-    def get_event(self, issuer_id: str, fiscal_period_label: str) -> Optional[EarningsEvent]:
+    def get_filing_by_accession(self, accession_number: str) -> Optional[Filing]:
         with self._cursor() as cur:
             cur.execute(
-                "SELECT payload_json FROM earnings_events WHERE issuer_id = ? AND fiscal_period_label = ?",
-                (issuer_id, fiscal_period_label),
+                "SELECT payload_json FROM seen_filings WHERE accession_number = ? ORDER BY recorded_at LIMIT 1",
+                (accession_number,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return Filing.model_validate_json(row[0])
+
+    def has_seen_content_hash(self, sha256_hash: str) -> bool:
+        with self._cursor() as cur:
+            cur.execute("SELECT 1 FROM content_hashes WHERE sha256_hash = ?", (sha256_hash,))
+            return cur.fetchone() is not None
+
+    def record_content_hash(self, sha256_hash: str, issuer_id: str, url: str) -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                "INSERT OR IGNORE INTO content_hashes (sha256_hash, issuer_id, url) VALUES (?, ?, ?)",
+                (sha256_hash, issuer_id, url),
+            )
+
+    def get_event(self, issuer_id: str, period_end_date_iso: str) -> Optional[EarningsEvent]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT payload_json FROM earnings_events WHERE issuer_id = ? AND period_end_date = ?",
+                (issuer_id, period_end_date_iso),
             )
             row = cur.fetchone()
             if row is None:
                 return None
             return EarningsEvent.model_validate_json(row[0])
 
+    def get_event_by_key(self, event_key: str) -> Optional[EarningsEvent]:
+        issuer_id, _, period_end_date_iso = event_key.partition(":")
+        if not period_end_date_iso:
+            return None
+        return self.get_event(issuer_id, period_end_date_iso)
+
     def upsert_event(self, event: EarningsEvent) -> None:
         with self._cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO earnings_events (issuer_id, fiscal_period_label, payload_json, status, updated_at)
+                INSERT INTO earnings_events (issuer_id, period_end_date, payload_json, status, updated_at)
                 VALUES (?, ?, ?, ?, datetime('now'))
-                ON CONFLICT (issuer_id, fiscal_period_label)
+                ON CONFLICT (issuer_id, period_end_date)
                 DO UPDATE SET payload_json = excluded.payload_json, status = excluded.status, updated_at = excluded.updated_at
                 """,
                 (
                     event.issuer_id,
-                    event.fiscal_period_label,
+                    event.period_end_date.isoformat(),
                     event.model_dump_json(),
                     event.status.value if isinstance(event.status, EarningsEventStatus) else event.status,
                 ),
             )
+
+    def list_events_by_status(self, statuses: list[EarningsEventStatus]) -> list[EarningsEvent]:
+        if not statuses:
+            return []
+        placeholders = ",".join("?" for _ in statuses)
+        values = [s.value if isinstance(s, EarningsEventStatus) else s for s in statuses]
+        with self._cursor() as cur:
+            cur.execute(
+                f"SELECT payload_json FROM earnings_events WHERE status IN ({placeholders}) ORDER BY updated_at",
+                values,
+            )
+            return [EarningsEvent.model_validate_json(row[0]) for row in cur.fetchall()]
+
+    def list_all_events(self) -> list[EarningsEvent]:
+        with self._cursor() as cur:
+            cur.execute("SELECT payload_json FROM earnings_events ORDER BY updated_at DESC")
+            return [EarningsEvent.model_validate_json(row[0]) for row in cur.fetchall()]
 
     def get_last_checked(self, issuer_id: str, source: str) -> Optional[str]:
         with self._cursor() as cur:

@@ -51,7 +51,10 @@ Notable special cases handled explicitly:
 Every decision above carries evidence URLs in the YAML config files. No
 ticker was silently dropped or replaced: every one of the 51 raw tickers
 appears in either `companies.yaml` (as a primary ticker or alias) or
-`unresolved_tickers.yaml`, with a recorded reason.
+`unresolved_tickers.yaml`, with a recorded reason. Four issuers with a
+non-calendar fiscal year end are annotated with `fiscal_year_end_month` so
+period labeling comes out correct (see "Fiscal periods" below): `AIRT`
+(March), `ALCO` (August), `PDEX` (June), `RMCF` (February).
 
 ## Architecture
 
@@ -64,40 +67,97 @@ src/
   models.py             Pydantic domain models (Issuer, Filing, EarningsEvent, ...)
   configuration.py      Environment-variable-driven settings (pydantic-settings)
   issuer_registry.py    Loads config/*.yaml; resolves ticker -> canonical issuer
-  sec_client.py         SEC EDGAR submissions client (throttled, retried)
+  sec_client.py         SEC EDGAR client: submissions, Item codes, reportDate, exhibits
   foreign_filing_client.py  Generic SEDAR+/foreign-regulator filings-page client
   ir_monitor.py          Scans issuer IR pages for earnings press releases
-  filing_classifier.py   Classifies documents and extracts fiscal period labels
-  period_matcher.py      Groups filings into one EarningsEvent per (issuer, period)
-  document_parser.py     HTML/PDF text, link, and table extraction
+  filing_classifier.py   8-K/6-K earnings classification, fiscal text extraction
+  period_matcher.py      Fiscal date math + groups filings into one EarningsEvent
+                          per (issuer, period-end date); amendment/materiality checks
+  document_parser.py     HTML/PDF text, link, and table extraction; malformed-content checks
   transcript_monitor.py  Detects earnings-call transcript availability
+  scheduler.py            America/New_York, DST-aware polling-cadence rules
   report_generator.py    Renders prompts/*.md into Markdown reports via an LLM
   report_validator.py    Fact-checks a report against its source documents
-  notification_service.py  Sends reports by email (SMTP)
+  notification_service.py  Sends flash/full/correction/test emails (SMTP)
   state_manager.py       Provider-neutral persistence interface + SQLite impl
-  main.py                 CLI orchestration entrypoint
+  main.py                 CLI orchestration entrypoint (see Running below)
 tests/              Deterministic, offline unit tests (mocked HTTP/SMTP/LLM)
 .github/workflows/  CI (lint/type-check/test) + scheduled monitor run
 ```
 
-### Pipeline flow
+### Detecting a genuine earnings announcement
 
-1. `issuer_registry` loads the verified issuer universe.
-2. For each monitored issuer, `sec_client` / `foreign_filing_client` /
-   `ir_monitor` each check their respective source for new filings.
-3. New filings (deduplicated against `state_manager`) are grouped by
-   `period_matcher` into `EarningsEvent`s — keyed by canonical issuer ID and
-   fiscal period, never by ticker or source, so aliased tickers and
-   multi-source filings for the same event never produce duplicate reports.
-4. `document_parser` fetches and extracts text from each filing's source
-   document.
-5. `report_generator` renders the appropriate `prompts/*.md` template
-   (filing alert / earnings flash / full report) and calls the LLM.
-6. `report_validator` fact-checks the draft against the same source
-   documents (a numeric-grounding heuristic plus an LLM fact-check pass)
-   before anything is sent.
-7. `notification_service` emails the validated report; `state_manager`
-   records the event as sent so it is never re-sent.
+Not every 8-K/6-K is an earnings announcement, and the pipeline never
+assumes otherwise. `sec_client` pulls EDGAR's own per-filing metadata —
+the checked Item numbers and `reportDate` (period end) — with no content
+parsing required, and `filing_classifier.classify_eight_k` marks a filing
+`is_earnings_related` only when at least one of these holds:
+
+- **Item 2.02** ("Results of Operations and Financial Condition") is
+  present in the filing's own Item list, or
+- the filing title itself indicates results of operations/financial
+  condition, or
+- an **Exhibit 99.x** document attached to the filing (discovered via the
+  accession's index and fetched once) contains quarterly/annual results
+  language (revenue, net income, EPS, guidance, ...).
+
+8-K/6-Ks with none of these signals (director changes, routine agreements,
+etc.) are recorded as seen (so they're never re-evaluated) but never
+surface as a document or trigger an event.
+
+### Fiscal periods & event matching
+
+Every `EarningsEvent` is keyed by `{canonical_issuer_id}:{period_end_date}`
+— never by filed-on date, ticker, or source. Two filings landing on the
+same calendar day are only merged if they share the same period end (e.g.
+a same-day 8-K + 10-Q for the same quarter); an SEC filing's authoritative
+`reportDate` is used whenever available, with title-based quarter/year
+extraction as a fallback for IR-page and foreign-regulator documents.
+`period_matcher` computes fiscal quarter/year from each issuer's
+`fiscal_year_end_month` (default December), so an issuer like Pro-Dex
+(FYE June 30) gets its quarters labeled correctly rather than assumed
+calendar-aligned.
+
+### Deduplication & corrections
+
+`state_manager` dedupes on multiple keys so the same underlying event is
+never reported twice: an exact regulator document identity (accession
+number + document), a raw URL (when no accession exists), and a SHA-256
+content hash (so a document re-hosted at a new URL with identical bytes —
+e.g. a CMS migration — is recognized as the same document). Ticker aliases
+(a primary/OTC pair like `DRT`/`DRTTF`) can never cause a duplicate event
+in the first place, since `issuer_registry` resolves every alias to the
+*same* canonical `Issuer` object before any filing is ever fetched.
+
+An amendment (`10-Q/A`, `8-K/A`, ...) always updates its event's filing
+list; a correction email is only sent if the amendment's content is
+compared against the original and found to **materially** change a
+figure (a numeric-grounding diff) — a typo-only correction updates
+silently. A transcript that shows up after the full report already sent
+attaches to the event with no re-send.
+
+### Event lifecycle
+
+```
+DETECTED -> SOURCES_PARTIAL -> FLASH_READY -> FLASH_SENT
+   -> FILING_COMPLETE -> TRANSCRIPT_PENDING -> FULL_REPORT_READY -> FULL_REPORT_SENT
+   -> VALIDATION_WARNING | VALIDATION_FAILED -> CORRECTED -> CLOSED
+```
+
+`FULL_REPORT_SENT`, `VALIDATION_FAILED`, `CORRECTED`, and `CLOSED` are
+terminal from the automatic pipeline's perspective — `regenerate` clears a
+`VALIDATION_FAILED` event for a fresh attempt, and `check` auto-closes a
+sent event after a few quiet days (still checking for a late transcript
+the whole time).
+
+### Polling cadence
+
+Per the requirements, `check` polls every 15 minutes from 6:00 a.m. to
+11:45 p.m. America/New_York on weekdays, and hourly outside that window
+and on weekends — computed with `zoneinfo` so it stays correct across
+DST transitions rather than a fixed UTC offset. The GitHub Actions
+schedule triggers unconditionally every 15 minutes; `src/scheduler.py`
+decides, on each invocation, whether real work is actually due yet.
 
 ## Setup
 
@@ -116,12 +176,24 @@ hard-coded or committed.
 ## Running
 
 ```bash
-python -m src.main run              # check all issuers, send new reports
-python -m src.main run --dry-run    # generate/validate reports but skip email
+python -m src.main validate-tickers                        # re-derive the ticker validation report from config/
+python -m src.main check                                   # poll all monitored issuers (cadence-gated)
+python -m src.main check --ticker PDEX                      # check one ticker now, bypassing the cadence gate
+python -m src.main check --issuer-id PDEX --dry-run          # generate/validate but don't send email
+python -m src.main replay --ticker PDEX --accession ACCESSION_NUMBER  # reprocess a known filing
+python -m src.main regenerate --event-id ACME:2026-03-31    # retry a VALIDATION_FAILED event
+python -m src.main list-pending                             # show all non-closed events
+python -m src.main health-check                             # verify config/prompts/db/env are sane
+python -m src.main send-test-email                          # confirm SMTP delivery works
 ```
 
 In production this is run on a schedule via
-[`.github/workflows/monitor.yml`](.github/workflows/monitor.yml).
+[`.github/workflows/monitor.yml`](.github/workflows/monitor.yml), which
+fires every 15 minutes and relies on `check`'s internal cadence gate.
+State persistence there uses `actions/cache`, which is best-effort (subject
+to GitHub's eviction policy) — for a real production deployment, point
+`DATABASE_PATH` at a durable volume or swap in a different `StateStore`
+implementation (the interface is provider-neutral for exactly this reason).
 
 ## Testing
 
@@ -134,7 +206,10 @@ mypy src
 Tests are fully deterministic and offline: HTTP calls are mocked with
 `respx`, SMTP with a fake `smtplib.SMTP`, and the LLM client is a Protocol
 (`LlmClient`) so tests inject a fixed fake implementation rather than
-calling a real model.
+calling a real model. `tests/test_main_pipeline.py` covers the pipeline-
+level dedup/state-machine guarantees end-to-end (duplicate workflow runs,
+URL changes with identical content, amendment materiality gating, delayed
+transcripts, ticker-alias dedup) against fake source clients.
 
 ## Re-running Phase 1 validation
 

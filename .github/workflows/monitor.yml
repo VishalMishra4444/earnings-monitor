@@ -2,15 +2,23 @@ name: Earnings Monitor
 
 on:
   schedule:
-    # Every weekday at 12:00, 16:00, and 21:00 UTC — covers pre-market,
-    # mid-day, and after-market US earnings release windows.
-    - cron: "0 12,16,21 * * 1-5"
+    # Fires every 15 minutes, unconditionally, in every timezone. The
+    # actual US-market-hours polling cadence (every 15 minutes from 6am to
+    # 11:45pm America/New_York on weekdays, hourly otherwise, DST-aware)
+    # is enforced inside `python -m src.main check` itself via
+    # src/scheduler.py -- most of these triggers outside that window are
+    # near-instant no-ops that just check the schedule and exit.
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
         description: "Generate reports but do not send email"
         type: boolean
         default: false
+      force:
+        description: "Run now even if the polling cadence says it's not due yet"
+        type: boolean
+        default: true
 
 jobs:
   run:
@@ -48,16 +56,15 @@ jobs:
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python -m src.main run --dry-run
-          else
-            python -m src.main run
-          fi
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force }}" = "true" ]; then ARGS="$ARGS --force"; fi
+          python -m src.main check $ARGS
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: earnings-monitor-logs
+          name: earnings-monitor-logs-${{ github.run_id }}
           path: output/logs/
           retention-days: 14

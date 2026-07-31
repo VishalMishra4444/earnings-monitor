@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from src.document_parser import ParsedDocument
@@ -41,6 +41,18 @@ def make_issuer() -> Issuer:
     )
 
 
+def make_event(**overrides) -> EarningsEvent:
+    defaults = dict(
+        issuer_id="ACME",
+        period_end_date=date(2026, 3, 31),
+        fiscal_year=2026,
+        fiscal_quarter=1,
+        fiscal_period_label="Q1 FY2026",
+    )
+    defaults.update(overrides)
+    return EarningsEvent(**defaults)
+
+
 def make_filing(filing_type: FilingType) -> Filing:
     return Filing(
         issuer_id="ACME",
@@ -53,47 +65,54 @@ def make_filing(filing_type: FilingType) -> Filing:
 
 
 def test_choose_report_kind_prefers_full_report_for_periodic_filings():
-    event = EarningsEvent(issuer_id="ACME", fiscal_period_label="Q1 FY2026")
-    event.filings = [make_filing(FilingType.FORM_10Q)]
+    event = make_event(filings=[make_filing(FilingType.FORM_10Q)])
     assert choose_report_kind(event) == "full_earnings_report"
 
 
 def test_choose_report_kind_uses_flash_for_press_release_only():
-    event = EarningsEvent(issuer_id="ACME", fiscal_period_label="Q1 FY2026")
-    event.filings = [make_filing(FilingType.PRESS_RELEASE)]
+    event = make_event(filings=[make_filing(FilingType.PRESS_RELEASE)])
     assert choose_report_kind(event) == "earnings_flash"
 
 
 def test_choose_report_kind_defaults_to_filing_alert():
-    event = EarningsEvent(issuer_id="ACME", fiscal_period_label="Q1 FY2026")
-    event.filings = [make_filing(FilingType.FORM_8K)]
+    event = make_event(filings=[make_filing(FilingType.FORM_8K)])
     assert choose_report_kind(event) == "filing_alert"
 
 
-def test_generate_renders_template_and_stores_result_on_event():
+def test_generate_renders_template_and_stores_result_on_flash_field():
     llm = FakeLlmClient(response="# Report\n\nRevenue was strong.")
     generator = ReportGenerator(llm, PROMPTS_DIR)
     issuer = make_issuer()
-    event = EarningsEvent(issuer_id="ACME", fiscal_period_label="Q1 FY2026")
-    event.filings = [make_filing(FilingType.PRESS_RELEASE)]
+    event = make_event(filings=[make_filing(FilingType.PRESS_RELEASE)])
     sources = {"https://example.com/q1.htm": ParsedDocument(text="Revenue was strong this quarter.")}
 
     markdown = generator.generate(issuer, event, sources)
 
     assert markdown == "# Report\n\nRevenue was strong."
-    assert event.report_markdown == markdown
-    assert event.report_kind == "earnings_flash"
+    assert event.flash_report_markdown == markdown
+    assert event.full_report_markdown is None
     assert len(llm.calls) == 1
     assert "Acme, Inc." in llm.calls[0]["prompt"]
+
+
+def test_generate_full_report_stores_on_full_report_field():
+    llm = FakeLlmClient()
+    generator = ReportGenerator(llm, PROMPTS_DIR)
+    issuer = make_issuer()
+    event = make_event(filings=[make_filing(FilingType.FORM_10Q)])
+
+    generator.generate(issuer, event, {}, kind="full_earnings_report")
+
+    assert event.full_report_markdown == llm.response
+    assert event.flash_report_markdown is None
 
 
 def test_generate_respects_explicit_kind_override():
     llm = FakeLlmClient()
     generator = ReportGenerator(llm, PROMPTS_DIR)
     issuer = make_issuer()
-    event = EarningsEvent(issuer_id="ACME", fiscal_period_label="Q1 FY2026")
-    event.filings = [make_filing(FilingType.FORM_8K)]
+    event = make_event(filings=[make_filing(FilingType.FORM_8K)])
 
     generator.generate(issuer, event, {}, kind="full_earnings_report")
 
-    assert event.report_kind == "full_earnings_report"
+    assert event.full_report_markdown == llm.response

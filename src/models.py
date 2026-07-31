@@ -78,6 +78,12 @@ class Issuer(BaseModel):
     monitoring_enabled: bool = True
     notes: Optional[str] = None
     evidence_urls: list[str] = Field(default_factory=list)
+    # Month (1-12) in which the issuer's fiscal year ends. Defaults to
+    # December (calendar year), which is correct for the large majority of
+    # the universe; issuers with a non-calendar fiscal year (e.g. Pro-Dex,
+    # FYE June 30) override this so fiscal quarter/year labels and
+    # period-end-date estimates for non-SEC sources come out correct.
+    fiscal_year_end_month: int = 12
 
     @field_validator("sec_cik")
     @classmethod
@@ -88,6 +94,13 @@ class Issuer(BaseModel):
         if not digits:
             return None
         return digits.zfill(10)
+
+    @field_validator("fiscal_year_end_month")
+    @classmethod
+    def _validate_month(cls, value: int) -> int:
+        if not 1 <= value <= 12:
+            raise ValueError("fiscal_year_end_month must be between 1 and 12")
+        return value
 
     def all_tickers(self) -> list[str]:
         return [self.primary_ticker, *self.aliases]
@@ -131,55 +144,146 @@ class FilingType(str, enum.Enum):
     ANNUAL_INFORMATION_FORM = "AIF"
     MDA = "MD&A"
     PRESS_RELEASE = "PRESS_RELEASE"
+    INVESTOR_PRESENTATION = "INVESTOR_PRESENTATION"
+    SUPPLEMENTAL_SCHEDULE = "SUPPLEMENTAL_SCHEDULE"
     TRANSCRIPT = "TRANSCRIPT"
+    WEBCAST_LINK = "WEBCAST_LINK"
     OTHER = "OTHER"
 
 
+PERIODIC_FILING_TYPES = frozenset(
+    {
+        FilingType.FORM_10K,
+        FilingType.FORM_10Q,
+        FilingType.FORM_40F,
+        FilingType.FORM_20F,
+        FilingType.ANNUAL_INFORMATION_FORM,
+    }
+)
+
+# Form strings (as EDGAR reports them) considered amendments of a prior filing.
+AMENDMENT_FORM_SUFFIX = "/A"
+
+
 class Filing(BaseModel):
-    """A single filing or press release discovered for an issuer."""
+    """A single source document discovered for an issuer's earnings event.
+
+    One `Filing` represents one concrete document (a filing's primary
+    document, a specific exhibit, a press release, a transcript, ...) so
+    that every document type called for in the earnings-event document
+    collection can be tracked and deduplicated independently while still
+    rolling up into a single `EarningsEvent`.
+    """
+
+    model_config = ConfigDict(frozen=False)
 
     issuer_id: str
-    source: str  # "sec", "sedar_plus", "ir_page", "other_regulator"
+    ticker_aliases: list[str] = Field(default_factory=list)
+    company_name: Optional[str] = None
+
+    source: str  # "sec", "sedar_plus", "ir_page", "other_regulator", "foreign_regulator"
     filing_type: FilingType
+    filing_form: Optional[str] = None  # raw form string, e.g. "8-K", "10-Q/A"
     title: str
     url: str
-    filed_at: datetime
+
+    document_id: Optional[str] = None
     accession_number: Optional[str] = None
+    items: list[str] = Field(default_factory=list)  # SEC 8-K/6-K item codes, e.g. ["2.02", "9.01"]
+
+    filing_date: Optional[date] = None
+    filed_at: datetime
+    event_date: Optional[date] = None
     fiscal_period_end: Optional[date] = None
+    fiscal_quarter: Optional[int] = None
+    fiscal_year: Optional[int] = None
     fiscal_period_label: Optional[str] = None
-    content_hash: Optional[str] = None
-    raw_text_path: Optional[str] = None
+
+    is_earnings_related: bool = False
+    classification_reasons: list[str] = Field(default_factory=list)
+
+    sha256_hash: Optional[str] = None
+    local_cached_file_path: Optional[str] = None
+    content_type: Optional[str] = None
+
+    first_detected_at: Optional[datetime] = None
+    last_updated_at: Optional[datetime] = None
+
+    @property
+    def is_amendment(self) -> bool:
+        return bool(self.filing_form) and self.filing_form.upper().endswith(AMENDMENT_FORM_SUFFIX)
 
     def dedupe_key(self) -> str:
-        return f"{self.issuer_id}:{self.source}:{self.accession_number or self.url}"
+        """Identity key for 'have we already recorded this exact document'.
+
+        Prefers the regulator-assigned document identity (accession number
+        plus the specific document within it) since that is stable even if
+        the document is later re-hosted at a different URL. Falls back to
+        the URL only when no such identity exists (e.g. an IR press
+        release with no accession number).
+        """
+        if self.accession_number:
+            return f"{self.issuer_id}:{self.source}:{self.accession_number}:{self.document_id or self.url}"
+        return f"{self.issuer_id}:{self.source}:{self.url}"
 
 
 class EarningsEventStatus(str, enum.Enum):
-    PENDING = "pending"
-    FILING_DETECTED = "filing_detected"
-    REPORT_DRAFTED = "report_drafted"
-    REPORT_VALIDATED = "report_validated"
-    REPORT_SENT = "report_sent"
-    FAILED = "failed"
+    DETECTED = "DETECTED"
+    SOURCES_PARTIAL = "SOURCES_PARTIAL"
+    FLASH_READY = "FLASH_READY"
+    FLASH_SENT = "FLASH_SENT"
+    FILING_COMPLETE = "FILING_COMPLETE"
+    TRANSCRIPT_PENDING = "TRANSCRIPT_PENDING"
+    FULL_REPORT_READY = "FULL_REPORT_READY"
+    FULL_REPORT_SENT = "FULL_REPORT_SENT"
+    VALIDATION_WARNING = "VALIDATION_WARNING"
+    VALIDATION_FAILED = "VALIDATION_FAILED"
+    CORRECTED = "CORRECTED"
+    CLOSED = "CLOSED"
 
 
 class EarningsEvent(BaseModel):
     """A single earnings event for a canonical issuer and fiscal period.
 
-    Exactly one event exists per (issuer_id, fiscal_period_label) regardless
-    of how many aliased tickers or sources contributed filings to it.
+    Exactly one event exists per (issuer_id, period_end_date) regardless of
+    how many aliased tickers, sources, or documents contributed to it. Two
+    filings on the same calendar date are only merged into one event if
+    they share the same period_end_date -- same-day filing is never used
+    as a matching signal on its own.
     """
 
     issuer_id: str
+    period_end_date: date
+    fiscal_quarter: Optional[int] = None  # None for an annual (10-K/40-F/20-F/AIF) event
+    fiscal_year: int
     fiscal_period_label: str
-    fiscal_period_end: Optional[date] = None
+
     filings: list[Filing] = Field(default_factory=list)
-    status: EarningsEventStatus = EarningsEventStatus.PENDING
-    report_markdown: Optional[str] = None
-    report_kind: Optional[str] = None  # "filing_alert" | "earnings_flash" | "full_earnings_report"
+    status: EarningsEventStatus = EarningsEventStatus.DETECTED
+
+    flash_report_markdown: Optional[str] = None
+    flash_sent_at: Optional[datetime] = None
+    full_report_markdown: Optional[str] = None
+    full_report_sent_at: Optional[datetime] = None
+
+    validation_issues: list["ReportValidationIssue"] = Field(default_factory=list)
+    correction_notes: list[str] = Field(default_factory=list)
+
+    first_detected_at: Optional[datetime] = None
+    last_updated_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
 
     def event_key(self) -> str:
-        return f"{self.issuer_id}:{self.fiscal_period_label}"
+        return f"{self.issuer_id}:{self.period_end_date.isoformat()}"
+
+    def has_filing_type(self, filing_type: FilingType) -> bool:
+        return any(f.filing_type == filing_type for f in self.filings)
+
+    def has_periodic_filing(self) -> bool:
+        return any(f.filing_type in PERIODIC_FILING_TYPES for f in self.filings)
+
+    def has_earnings_release(self) -> bool:
+        return any(f.is_earnings_related for f in self.filings)
 
 
 class ReportValidationIssue(BaseModel):
