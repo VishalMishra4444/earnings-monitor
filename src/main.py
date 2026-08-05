@@ -17,11 +17,14 @@ otherwise) is correct even though the *trigger* cadence is fixed. Targeted
 invocations (--ticker/--issuer-id, replay, regenerate) always run
 immediately, bypassing the schedule gate.
 
-Notifications are never emailed immediately: a flash/full report/correction
-is composed and queued, and `check` (every invocation, regardless of the
-polling-cadence gate above) sends a combined digest -- or a "No New
-Updates" email -- whenever a 6:00am/6:00pm America/New_York slot is due.
-`send-digest` sends/evaluates that same digest on demand.
+Notifications are never emailed immediately: generating a report only marks
+its event `READY_FOR_DIGEST` (see `models.DeliveryStatus`). `check` (every
+invocation, regardless of the polling-cadence gate above) then checks
+whether a 6:00am/6:00pm America/New_York digest slot is due and, if so,
+builds one combined digest email straight from those events -- or a "No New
+Updates" email if none are pending -- and only marks them `DELIVERED` once
+the send actually succeeds. `send-digest` sends/evaluates that same digest
+on demand.
 """
 from __future__ import annotations
 
@@ -38,7 +41,7 @@ from typing import Optional
 
 import httpx
 
-from src import scheduler
+from src import digest_builder, scheduler
 from src.configuration import Settings, get_settings
 from src.document_parser import MalformedDocumentError, ParsedDocument, parse_document
 from src.filing_classifier import is_exhibit_99_earnings_content, is_exhibit_99_filename
@@ -46,6 +49,7 @@ from src.foreign_filing_client import ForeignFilingClient
 from src.ir_monitor import IrMonitor
 from src.issuer_registry import IssuerRegistry
 from src.models import (
+    DeliveryStatus,
     EarningsEvent,
     EarningsEventStatus,
     Filing,
@@ -63,7 +67,12 @@ from src.period_matcher import (
 from src.report_generator import AnthropicLlmClient, LlmClient, ReportGenerator, choose_report_kind
 from src.report_validator import ReportValidator
 from src.sec_client import SecClient
-from src.state_manager import GLOBAL_SCHEDULER_ISSUER_ID, GLOBAL_SCHEDULER_SOURCE, SqliteStateStore, StateStore
+from src.state_manager import (
+    GLOBAL_SCHEDULER_ISSUER_ID,
+    GLOBAL_SCHEDULER_SOURCE,
+    SqliteStateStore,
+    StateStore,
+)
 from src.transcript_monitor import TranscriptMonitor
 
 logger = logging.getLogger("earnings_monitor")
@@ -163,7 +172,6 @@ def build_context(settings: Settings, llm_client: Optional[LlmClient] = None) ->
         smtp_use_tls=settings.smtp_use_tls,
         email_from=settings.email_from,
         dry_run=settings.dry_run,
-        store=store,
     )
     http_client = httpx.Client(
         timeout=settings.http_timeout_seconds, headers={"User-Agent": settings.sec_user_agent}
@@ -339,9 +347,10 @@ def _handle_amendments(
 ) -> None:
     """For each newly-arrived filing that amends one already on the event,
     compare content and -- only if the amendment materially changes a
-    figure or disclosure, and the event has already been sent -- mark the
-    event CORRECTED and send a correction notification. Immaterial
-    amendments (typos, formatting) update the event silently.
+    figure or disclosure, and the event has already been delivered -- mark
+    the event CORRECTED so it goes out again in the *next* digest as a
+    correction. Immaterial amendments (typos, formatting) update the event
+    silently and are never re-delivered.
     """
     for candidate in new_filings:
         original = find_amended_filing(event, candidate)
@@ -354,14 +363,28 @@ def _handle_amendments(
             continue
 
         material = filings_differ_materially(original_doc.text, candidate_doc.text)
-        already_sent = event.status in (EarningsEventStatus.FLASH_SENT, EarningsEventStatus.FULL_REPORT_SENT)
+        already_delivered = event.delivery_status == DeliveryStatus.DELIVERED
 
-        if material and already_sent:
+        if material and already_delivered:
             note = f"Amendment {candidate.filing_form or candidate.filing_type.value} ({candidate.url}) materially changed the previously reported figures."
             event.correction_notes.append(note)
             event.status = EarningsEventStatus.CORRECTED
-            ctx.notifier.send_correction(issuer, event, ctx.settings.email_recipients, note)
-            logger.info("sent correction for %s %s", issuer.canonical_issuer_id, event.fiscal_period_label)
+            event.delivery_status = DeliveryStatus.CORRECTED
+            logger.info(
+                "material amendment for %s %s queued as a correction for the next digest",
+                issuer.canonical_issuer_id, event.fiscal_period_label,
+            )
+        elif material and not already_delivered:
+            # The report was generated (or is in progress) but hasn't gone
+            # out in a digest yet -- force it to regenerate from scratch
+            # rather than deliver stale figures. SOURCES_PARTIAL is not
+            # terminal for derive_pregeneration_status, so process_event
+            # will recompute the real status (and regenerate) on this pass.
+            event.status = EarningsEventStatus.SOURCES_PARTIAL
+            logger.info(
+                "material amendment for %s %s arrived before delivery; regenerating before the next digest",
+                issuer.canonical_issuer_id, event.fiscal_period_label,
+            )
         elif not material:
             logger.info(
                 "amendment for %s %s did not materially change figures; updating silently",
@@ -381,16 +404,18 @@ def _gather_source_documents(
     return documents
 
 
-def _generate_validate_send(
+def _generate_validate_and_ready(
     ctx: PipelineContext,
     issuer: Issuer,
     event: EarningsEvent,
     kind: str,
-    send_fn,
     ready_status: EarningsEventStatus,
-    sent_status: EarningsEventStatus,
+    generated_status: EarningsEventStatus,
     fresh_documents: dict[str, ParsedDocument],
 ) -> None:
+    """Generate the AI report, fact-check it, and -- if it passes -- mark
+    the event `READY_FOR_DIGEST`. This never sends email: the report simply
+    waits on the event (delivery_status) for the next digest to pick up."""
     source_documents = _gather_source_documents(ctx, event, fresh_documents)
     ctx.generator.generate(issuer, event, source_documents, kind=kind)
     ctx.store.upsert_event(event)
@@ -426,15 +451,18 @@ def _generate_validate_send(
     event.status = ready_status
     ctx.store.upsert_event(event)
 
-    send_fn(issuer, event, ctx.settings.email_recipients)
     now = datetime.now(timezone.utc)
-    if sent_status == EarningsEventStatus.FLASH_SENT:
-        event.flash_sent_at = now
+    if generated_status == EarningsEventStatus.FLASH_SENT:
+        event.flash_ready_at = now
     else:
-        event.full_report_sent_at = now
-    event.status = sent_status
+        event.full_report_ready_at = now
+    event.status = generated_status
+    event.delivery_status = DeliveryStatus.READY_FOR_DIGEST
     ctx.store.upsert_event(event)
-    logger.info("%s sent for %s %s", sent_status.value, issuer.canonical_issuer_id, event.fiscal_period_label)
+    logger.info(
+        "%s generated for %s %s; ready for the next digest",
+        generated_status.value, issuer.canonical_issuer_id, event.fiscal_period_label,
+    )
 
 
 def _attach_delayed_transcript_if_available(ctx: PipelineContext, issuer: Issuer, event: EarningsEvent) -> None:
@@ -489,15 +517,15 @@ def process_event(
         event.status = EarningsEventStatus.FILING_COMPLETE
 
     if event.status == EarningsEventStatus.FLASH_READY:
-        _generate_validate_send(
+        _generate_validate_and_ready(
             ctx, issuer, event, choose_report_kind(event),
-            ctx.notifier.send_flash, EarningsEventStatus.FLASH_READY, EarningsEventStatus.FLASH_SENT,
+            EarningsEventStatus.FLASH_READY, EarningsEventStatus.FLASH_SENT,
             fresh_documents,
         )
     elif event.status == EarningsEventStatus.FILING_COMPLETE:
-        _generate_validate_send(
+        _generate_validate_and_ready(
             ctx, issuer, event, "full_earnings_report",
-            ctx.notifier.send_full_report, EarningsEventStatus.FULL_REPORT_READY, EarningsEventStatus.FULL_REPORT_SENT,
+            EarningsEventStatus.FULL_REPORT_READY, EarningsEventStatus.FULL_REPORT_SENT,
             fresh_documents,
         )
     else:
@@ -555,11 +583,16 @@ def process_issuer(ctx: PipelineContext, issuer: Issuer) -> None:
 
 def maybe_send_digest(ctx: PipelineContext, now: Optional[datetime] = None, force: bool = False) -> bool:
     """Send the twice-daily digest (6am/6pm America/New_York) if a slot is
-    due, draining whatever flash/full-report/correction notifications have
-    queued up since the last one -- or a "No New Updates" email if nothing
-    queued. Evaluated independently of `scheduler.is_due` (the per-issuer
-    polling gate) so a digest slot is never skipped just because a regular
-    check wasn't otherwise due.
+    due. Builds the digest fresh from every event with delivery_status
+    READY_FOR_DIGEST or CORRECTED (never from pre-rendered content -- there
+    is none), sends it, and only *then* marks those events DELIVERED. If
+    the send fails (or --dry-run/no recipients suppress it), nothing is
+    marked delivered and the digest checkpoint is not advanced, so the same
+    events are retried on the next `check` invocation rather than lost --
+    this is what makes delivery exactly-once and safe across an SMTP
+    failure or an application restart. Evaluated independently of
+    `scheduler.is_due` (the per-issuer polling gate) so a digest slot is
+    never skipped just because a regular check wasn't otherwise due.
     """
     now = now or datetime.now(timezone.utc)
     last_digest_raw = ctx.store.get_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, DIGEST_SOURCE)
@@ -567,9 +600,43 @@ def maybe_send_digest(ctx: PipelineContext, now: Optional[datetime] = None, forc
     if not force and not scheduler.is_digest_due(now, last_digest):
         return False
 
-    ctx.notifier.send_digest(ctx.settings.email_recipients, now)
+    pending = ctx.store.list_events_by_delivery_status([DeliveryStatus.READY_FOR_DIGEST, DeliveryStatus.CORRECTED])
+    events_with_issuer = [(ctx.registry.get_issuer(event.issuer_id), event) for event in pending]
+
+    content = (
+        digest_builder.build_digest(ctx.registry.monitored_issuers(), events_with_issuer, now)
+        if events_with_issuer
+        else digest_builder.build_no_updates_digest(now)
+    )
+    digest_id = now.isoformat()
+
+    if ctx.settings.dry_run:
+        logger.info("DRY_RUN enabled; not sending digest %s (%d event(s))", digest_id, len(events_with_issuer))
+        return False
+
+    if not ctx.settings.email_recipients:
+        logger.warning(
+            "no EMAIL_TO recipients configured; digest %s not sent, %d event(s) remain pending",
+            digest_id, len(events_with_issuer),
+        )
+        return False
+
+    try:
+        ctx.notifier.send_digest_email(content.subject, content.text_body, content.html_body, ctx.settings.email_recipients)
+    except Exception:
+        logger.exception("digest %s failed to send; will retry on the next check", digest_id)
+        ctx.store.record_digest(digest_id, now.isoformat(), len(events_with_issuer), "FAILED")
+        return False
+
+    for _, event in events_with_issuer:
+        event.delivery_status = DeliveryStatus.DELIVERED
+        event.digest_sent_at = now
+        event.digest_id = digest_id
+        ctx.store.upsert_event(event)
+
+    ctx.store.record_digest(digest_id, now.isoformat(), len(events_with_issuer), "SENT" if events_with_issuer else "NO_UPDATES")
     ctx.store.set_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, DIGEST_SOURCE, now.isoformat())
-    logger.info("digest sent for slot at %s", now.isoformat())
+    logger.info("digest %s sent (%d event(s))", digest_id, len(events_with_issuer))
     return True
 
 
@@ -784,10 +851,17 @@ def cmd_send_digest(settings: Settings, force: bool) -> int:
     ctx = build_context(settings)
     try:
         sent = maybe_send_digest(ctx, force=force)
-        if not sent:
-            print("Not due for a digest yet (next slot is 6:00am or 6:00pm America/New_York); use --force to send now.")
+        if sent:
+            print(f"Digest sent to {settings.email_recipients}.")
+        elif settings.dry_run:
+            print("Dry run: digest evaluated but not sent (see logs for what would have gone out).")
+        elif not settings.email_recipients:
+            print("No EMAIL_TO recipients configured; digest not sent.")
         else:
-            print(f"Digest {'(dry run, not actually sent) ' if settings.dry_run else ''}evaluated for {settings.email_recipients}.")
+            print(
+                "Not due for a digest yet (next slot is 6:00am or 6:00pm America/New_York), "
+                "or the send failed -- see logs; use --force to bypass the schedule gate."
+            )
     finally:
         ctx.close()
     return 0
@@ -831,10 +905,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     subparsers.add_parser("health-check", help="Check configuration, prompts, database, and env vars.")
 
     digest_parser = subparsers.add_parser(
-        "send-digest", help="Send the 6am/6pm digest now if due (draining anything queued since the last one)."
+        "send-digest", help="Send the 6am/6pm digest now if due (everything READY_FOR_DIGEST/CORRECTED since the last one)."
     )
     digest_parser.add_argument("--force", action="store_true", help="Send now even if a digest slot isn't due yet.")
-    digest_parser.add_argument("--dry-run", action="store_true", help="Evaluate but do not actually send/drain the queue.")
+    digest_parser.add_argument("--dry-run", action="store_true", help="Evaluate but do not actually send or mark events delivered.")
 
     subparsers.add_parser("send-test-email", help="Send a test email to confirm SMTP delivery works.")
 

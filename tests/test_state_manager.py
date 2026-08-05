@@ -2,7 +2,7 @@ import hashlib
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from src.models import EarningsEvent, EarningsEventStatus, Filing, FilingType
+from src.models import DeliveryStatus, EarningsEvent, EarningsEventStatus, Filing, FilingType
 from src.state_manager import SqliteStateStore
 
 
@@ -148,30 +148,72 @@ def test_list_all_events_returns_everything(tmp_path: Path):
     store.close()
 
 
-def test_pop_pending_notifications_empty_when_nothing_queued(tmp_path: Path):
+def test_list_events_by_delivery_status_filters_correctly(tmp_path: Path):
     store = SqliteStateStore(tmp_path / "state.db")
-    assert store.pop_pending_notifications() == []
+    ready = make_event(
+        period_end_date=date(2026, 3, 31), delivery_status=DeliveryStatus.READY_FOR_DIGEST
+    )
+    delivered = make_event(
+        period_end_date=date(2025, 12, 31), fiscal_quarter=4, fiscal_period_label="Q4 FY2025",
+        delivery_status=DeliveryStatus.DELIVERED,
+    )
+    store.upsert_event(ready)
+    store.upsert_event(delivered)
+
+    pending = store.list_events_by_delivery_status([DeliveryStatus.READY_FOR_DIGEST])
+
+    assert len(pending) == 1
+    assert pending[0].period_end_date == date(2026, 3, 31)
     store.close()
 
 
-def test_queue_notification_then_pop_returns_it_in_order(tmp_path: Path):
+def test_list_events_by_delivery_status_accepts_multiple_statuses(tmp_path: Path):
     store = SqliteStateStore(tmp_path / "state.db")
-    store.queue_notification("Subject 1", "Body 1")
-    store.queue_notification("Subject 2", "Body 2")
+    ready = make_event(period_end_date=date(2026, 3, 31), delivery_status=DeliveryStatus.READY_FOR_DIGEST)
+    corrected = make_event(
+        period_end_date=date(2025, 12, 31), fiscal_quarter=4, fiscal_period_label="Q4 FY2025",
+        delivery_status=DeliveryStatus.CORRECTED,
+    )
+    delivered = make_event(
+        period_end_date=date(2025, 9, 30), fiscal_quarter=3, fiscal_period_label="Q3 FY2025",
+        delivery_status=DeliveryStatus.DELIVERED,
+    )
+    for event in (ready, corrected, delivered):
+        store.upsert_event(event)
 
-    items = store.pop_pending_notifications()
+    pending = store.list_events_by_delivery_status([DeliveryStatus.READY_FOR_DIGEST, DeliveryStatus.CORRECTED])
 
-    assert [i.subject for i in items] == ["Subject 1", "Subject 2"]
-    assert [i.body for i in items] == ["Body 1", "Body 2"]
+    assert {e.period_end_date for e in pending} == {date(2026, 3, 31), date(2025, 12, 31)}
     store.close()
 
 
-def test_pop_pending_notifications_drains_the_queue(tmp_path: Path):
+def test_upsert_event_persists_delivery_status_change(tmp_path: Path):
     store = SqliteStateStore(tmp_path / "state.db")
-    store.queue_notification("Subject", "Body")
-    store.pop_pending_notifications()
+    event = make_event()
+    store.upsert_event(event)
 
-    assert store.pop_pending_notifications() == []
+    event.delivery_status = DeliveryStatus.DELIVERED
+    event.digest_id = "2026-08-05T06:00:00-04:00"
+    store.upsert_event(event)
+
+    fetched = store.get_event("ACME", "2026-03-31")
+    assert fetched is not None
+    assert fetched.delivery_status == DeliveryStatus.DELIVERED
+    assert fetched.digest_id == "2026-08-05T06:00:00-04:00"
+    store.close()
+
+
+def test_record_and_list_digest_history(tmp_path: Path):
+    store = SqliteStateStore(tmp_path / "state.db")
+    assert store.list_digest_history() == []
+
+    store.record_digest("2026-08-05T06:00:00-04:00", "2026-08-05T06:00:05-04:00", 3, "SENT")
+    store.record_digest("2026-08-05T18:00:00-04:00", "2026-08-05T18:00:03-04:00", 0, "NO_UPDATES")
+
+    history = store.list_digest_history()
+    assert [row[0] for row in history] == ["2026-08-05T06:00:00-04:00", "2026-08-05T18:00:00-04:00"]
+    assert [row[2] for row in history] == [3, 0]
+    assert [row[3] for row in history] == ["SENT", "NO_UPDATES"]
     store.close()
 
 

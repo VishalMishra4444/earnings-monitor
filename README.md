@@ -78,8 +78,9 @@ src/
   scheduler.py            America/New_York, DST-aware polling-cadence rules
   report_generator.py    Renders prompts/*.md into Markdown reports via an LLM
   report_validator.py    Fact-checks a report against its source documents
-  notification_service.py  Queues flash/full/correction notifications for the
-                          twice-daily digest; sends the digest and test emails (SMTP)
+  digest_builder.py      Renders the HTML+text digest email from a list of events
+  notification_service.py  Sends one email over SMTP with retry (digest, test) --
+                          has no knowledge of events, digests, or the database
   state_manager.py       Provider-neutral persistence interface + SQLite impl
   main.py                 CLI orchestration entrypoint (see Running below)
 tests/              Deterministic, offline unit tests (mocked HTTP/SMTP/LLM)
@@ -131,28 +132,44 @@ in the first place, since `issuer_registry` resolves every alias to the
 *same* canonical `Issuer` object before any filing is ever fetched.
 
 An amendment (`10-Q/A`, `8-K/A`, ...) always updates its event's filing
-list; a correction notification is only queued if the amendment's content
-is compared against the original and found to **materially** change a
-figure (a numeric-grounding diff) — a typo-only correction updates
-silently. A transcript that shows up after the full report already sent
-attaches to the event with no re-send.
+list. A correction is only produced if the amendment's content, compared
+against the original, **materially** changed a figure (a numeric-grounding
+diff) *and* the original was already delivered in a past digest -- in that
+case the event flips to `CORRECTED` so it goes out again, once, in the next
+digest. If the original hasn't been delivered yet (still queued for the
+next digest), a material amendment instead just regenerates the report
+in place, before anything is ever emailed. A typo-only amendment always
+updates silently, whether delivered yet or not. A transcript that shows up
+after the full report was already generated attaches to the event with no
+re-generation or re-delivery.
 
-### Notifications: twice-daily digest, not immediate email
+### Notifications: structured events in, one digest email out
 
-Flash reports, full reports, and corrections are never emailed the moment
-they're generated. `NotificationService.send_flash`/`send_full_report`/
-`send_correction` compose the usual subject/body and queue them (SQLite
-`notification_queue` table) instead. `check` evaluates, on every invocation
-(independent of the 15-minute/hourly polling-cadence gate above, so a slot
-is never skipped), whether a digest slot — **6:00 a.m. or 6:00 p.m.
-America/New_York**, DST-aware — is due; if so, it sends one email with
-everything queued since the last digest, or a **"No New Updates"** email if
-nothing queued. `send-digest` sends/evaluates the same digest on demand
-(`--force` to bypass the due-check). `send-test-email` is the one
-notification that still sends immediately, since its purpose is to confirm
-SMTP delivery itself works.
+No email is ever composed or queued at report-generation time, and no
+rendered email is ever persisted. `report_generator` writes the AI summary
+onto the `EarningsEvent` itself (`flash_report_markdown`/
+`full_report_markdown`); `main._generate_validate_and_ready` then just
+flips `event.delivery_status` to `READY_FOR_DIGEST` (see
+`models.DeliveryStatus`: `NEW -> READY_FOR_DIGEST -> DELIVERED`, with
+`CORRECTED` as a one-time detour back through delivery for a material
+amendment). `check` evaluates, on every invocation (independent of the
+15-minute/hourly polling-cadence gate above, so a slot is never skipped),
+whether a digest slot — **6:00 a.m. or 6:00 p.m. America/New_York**,
+DST-aware — is due; if so, `digest_builder` renders one HTML+text email
+straight from every `READY_FOR_DIGEST`/`CORRECTED` event (or a **"No New
+Updates"** email if there are none), `NotificationService` sends it, and
+only *after* the send actually succeeds are those events marked
+`DELIVERED` (with a `digest_id`/`digest_sent_at`) — so a `DELIVERED` event
+can never be picked up by a later digest, and a failed send (or a crash
+before it's retried) leaves the event pending rather than lost. `send-digest`
+sends/evaluates the same digest on demand (`--force` to bypass the
+due-check). `send-test-email` is the one notification that still sends
+immediately, since its purpose is to confirm SMTP delivery itself works.
 
 ### Event lifecycle
+
+Two independent state machines track each event. `EarningsEventStatus`
+tracks document collection / report generation:
 
 ```
 DETECTED -> SOURCES_PARTIAL -> FLASH_READY -> FLASH_SENT
@@ -160,11 +177,18 @@ DETECTED -> SOURCES_PARTIAL -> FLASH_READY -> FLASH_SENT
    -> VALIDATION_WARNING | VALIDATION_FAILED -> CORRECTED -> CLOSED
 ```
 
-`FULL_REPORT_SENT`, `VALIDATION_FAILED`, `CORRECTED`, and `CLOSED` are
-terminal from the automatic pipeline's perspective — `regenerate` clears a
-`VALIDATION_FAILED` event for a fresh attempt, and `check` auto-closes a
-sent event after a few quiet days (still checking for a late transcript
-the whole time).
+(`FLASH_SENT`/`FULL_REPORT_SENT` mean "generated," not "emailed" -- see
+below.) `FULL_REPORT_SENT`, `VALIDATION_FAILED`, `CORRECTED`, and `CLOSED`
+are terminal from the automatic pipeline's perspective — `regenerate`
+clears a `VALIDATION_FAILED` event for a fresh attempt, and `check`
+auto-closes a sent event after a few quiet days (still checking for a late
+transcript the whole time).
+
+`DeliveryStatus` separately tracks whether/when a digest actually emailed
+it: `NEW -> READY_FOR_DIGEST -> DELIVERED`, with a material post-delivery
+amendment taking it `DELIVERED -> CORRECTED -> DELIVERED` again. An event
+only ever appears in a digest while its `delivery_status` is
+`READY_FOR_DIGEST` or `CORRECTED`.
 
 ### Polling cadence
 
@@ -225,8 +249,14 @@ Tests are fully deterministic and offline: HTTP calls are mocked with
 (`LlmClient`) so tests inject a fixed fake implementation rather than
 calling a real model. `tests/test_main_pipeline.py` covers the pipeline-
 level dedup/state-machine guarantees end-to-end (duplicate workflow runs,
-URL changes with identical content, amendment materiality gating, delayed
-transcripts, ticker-alias dedup) against fake source clients.
+URL changes with identical content, amendment materiality gating -- both
+pre- and post-delivery, delayed transcripts, ticker-alias dedup) against
+fake source clients, plus digest delivery itself: exactly-once delivery,
+recovery after a simulated SMTP failure, and recovery across a simulated
+application restart (a fresh `PipelineContext` against the same SQLite
+file). `tests/test_digest_builder.py` covers the rendered digest content
+directly (companies with/without updates, event-type labeling, corrections,
+the "No New Updates" variant).
 
 ## Re-running Phase 1 validation
 

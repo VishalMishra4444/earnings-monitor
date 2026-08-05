@@ -31,14 +31,16 @@ Write a full Markdown research report (800-1500 words) with these sections:
 
 1. **Executive summary** — 3-5 sentences on the period's results and the
    single most important takeaway, with citations.
-2. **Financial results** — revenue, margins, net income/EPS, cash flow, and
-   balance-sheet highlights explicitly stated in the source material, with
-   period-over-period comparisons only where the comparison figure is
-   explicitly present in the sources. Present as a table where practical.
+2. **Financial results** — revenue, margins, EBITDA (if disclosed),
+   net income/EPS, cash flow, and balance-sheet highlights explicitly
+   stated in the source material, with comparisons to the prior quarter
+   and/or prior year only where the comparison figure is explicitly
+   present in the sources. Present as a table where practical.
 3. **Segment / business-line detail** — if the filing breaks out segments
    or business lines, summarize each with sourced figures.
-4. **Management commentary** — key quotes or paraphrases from the MD&A,
-   press release, or transcript, attributed to the source.
+4. **Management commentary** — key direct quotes (verbatim, attributed to
+   the speaker) or paraphrases from the MD&A, press release, or
+   transcript, sourced.
 5. **Balance sheet & liquidity** — cash, debt, and any covenant or
    going-concern language explicitly present in the source material.
 6. **Risks & red flags** — anything in the filing (risk factors, auditor

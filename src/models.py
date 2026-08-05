@@ -242,6 +242,27 @@ class EarningsEventStatus(str, enum.Enum):
     CLOSED = "CLOSED"
 
 
+class DeliveryStatus(str, enum.Enum):
+    """Whether an event's AI summary has gone out in a digest yet -- kept
+    entirely separate from `EarningsEventStatus` (which tracks document
+    collection / report generation): this is the *delivery* state machine.
+
+    NEW -> READY_FOR_DIGEST -> DELIVERED
+                                   |
+                                   v (material amendment arrives later)
+                              CORRECTED -> DELIVERED (redelivered, next digest)
+
+    An event only appears in a digest while its delivery_status is
+    READY_FOR_DIGEST or CORRECTED; DELIVERED events are never picked up
+    again, which is what makes exactly-once delivery hold.
+    """
+
+    NEW = "NEW"
+    READY_FOR_DIGEST = "READY_FOR_DIGEST"
+    DELIVERED = "DELIVERED"
+    CORRECTED = "CORRECTED"
+
+
 class EarningsEvent(BaseModel):
     """A single earnings event for a canonical issuer and fiscal period.
 
@@ -262,12 +283,19 @@ class EarningsEvent(BaseModel):
     status: EarningsEventStatus = EarningsEventStatus.DETECTED
 
     flash_report_markdown: Optional[str] = None
-    flash_sent_at: Optional[datetime] = None
+    flash_ready_at: Optional[datetime] = None
     full_report_markdown: Optional[str] = None
-    full_report_sent_at: Optional[datetime] = None
+    full_report_ready_at: Optional[datetime] = None
 
     validation_issues: list["ReportValidationIssue"] = Field(default_factory=list)
     correction_notes: list[str] = Field(default_factory=list)
+
+    # --- Delivery tracking: never emailed immediately. A digest is the only
+    # thing that ever sends mail; these fields record whether/when/in-which
+    # digest this event's AI summary actually went out.
+    delivery_status: DeliveryStatus = DeliveryStatus.NEW
+    digest_sent_at: Optional[datetime] = None
+    digest_id: Optional[str] = None
 
     first_detected_at: Optional[datetime] = None
     last_updated_at: Optional[datetime] = None
@@ -285,15 +313,10 @@ class EarningsEvent(BaseModel):
     def has_earnings_release(self) -> bool:
         return any(f.is_earnings_related for f in self.filings)
 
-
-class QueuedNotification(BaseModel):
-    """A composed (subject, body) notification awaiting inclusion in the
-    next digest email, rather than being sent immediately."""
-
-    id: int
-    subject: str
-    body: str
-    created_at: datetime
+    def ai_summary_markdown(self) -> str:
+        """The most complete AI-generated summary available for this event
+        (the full report once one exists, otherwise the flash)."""
+        return self.full_report_markdown or self.flash_report_markdown or ""
 
 
 class ReportValidationIssue(BaseModel):

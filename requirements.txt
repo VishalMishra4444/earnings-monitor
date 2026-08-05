@@ -7,6 +7,7 @@ beautifulsoup4>=4.12,<5
 lxml>=5.2,<6
 pypdf>=4.2,<5
 Jinja2>=3.1,<4
+Markdown>=3.6,<4
 structlog>=24.1,<25
 python-dotenv>=1.0,<2
 anthropic>=0.34,<1

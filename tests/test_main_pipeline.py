@@ -12,19 +12,23 @@ unit tests of individual modules can't exercise on their own:
 - ticker aliases (e.g. a primary/OTC pair) can never be double-processed,
   because every source is queried once per canonical issuer, never per
   raw ticker
+- digests are exactly-once, recover from an SMTP failure, and recover
+  across an application restart
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 import respx
 
 import src.main as main_module
+from src import digest_builder
 from src.configuration import Settings
 from src.models import (
     ActiveStatus,
+    DeliveryStatus,
     EarningsEventStatus,
     Filing,
     FilingType,
@@ -98,23 +102,37 @@ class FakeValidator:
 
 
 class FakeNotifier:
+    """Stands in for NotificationService: records every digest send attempt
+    (subject/text/html/recipients) instead of touching real SMTP. Set
+    `fail_next` to make the next `send_digest_email` call raise, simulating
+    an SMTP failure."""
+
     def __init__(self) -> None:
-        self.flash_sent: list[str] = []
-        self.full_sent: list[str] = []
-        self.corrections: list[tuple[str, str]] = []
-        self.digests_sent: int = 0
+        self.digests_sent: list[tuple[str, str, str, list[str]]] = []
+        self.fail_next: bool = False
 
-    def send_flash(self, issuer, event, recipients):
-        self.flash_sent.append(event.event_key())
+    def send_digest_email(self, subject, text_body, html_body, recipients):
+        if self.fail_next:
+            self.fail_next = False
+            raise ConnectionError("simulated SMTP failure")
+        self.digests_sent.append((subject, text_body, html_body, recipients))
 
-    def send_full_report(self, issuer, event, recipients):
-        self.full_sent.append(event.event_key())
+    def send_test_email(self, recipients):
+        pass
 
-    def send_correction(self, issuer, event, recipients, correction_summary):
-        self.corrections.append((event.event_key(), correction_summary))
 
-    def send_digest(self, recipients, now=None):
-        self.digests_sent += 1
+class FakeRegistry:
+    """Minimal stand-in for IssuerRegistry: maps canonical_issuer_id -> Issuer
+    for the fixed set of issuers a test constructs, with no YAML involved."""
+
+    def __init__(self, issuers: list[Issuer]) -> None:
+        self._by_id = {i.canonical_issuer_id: i for i in issuers}
+
+    def get_issuer(self, issuer_id: str) -> Issuer:
+        return self._by_id[issuer_id]
+
+    def monitored_issuers(self) -> list[Issuer]:
+        return list(self._by_id.values())
 
 
 def make_issuer(**overrides) -> Issuer:
@@ -136,9 +154,15 @@ def make_issuer(**overrides) -> Issuer:
     return Issuer(**defaults)
 
 
-def build_ctx(tmp_path: Path, sec_client, transcript_monitor: FakeTranscriptMonitor | None = None):
+def build_ctx(
+    tmp_path: Path,
+    sec_client,
+    transcript_monitor: FakeTranscriptMonitor | None = None,
+    issuers: list[Issuer] | None = None,
+    database_path: Path | None = None,
+):
     settings = Settings(
-        database_path=tmp_path / "state.db",
+        database_path=database_path or (tmp_path / "state.db"),
         source_cache_dir=tmp_path / "cache",
         output_reports_dir=tmp_path / "reports",
         log_dir=tmp_path / "logs",
@@ -150,7 +174,7 @@ def build_ctx(tmp_path: Path, sec_client, transcript_monitor: FakeTranscriptMoni
     generator = FakeGenerator()
     ctx = main_module.PipelineContext(
         settings=settings,
-        registry=None,
+        registry=FakeRegistry(issuers or []),
         store=store,
         sec_client=sec_client,
         foreign_client=FakeForeignClient(),
@@ -201,7 +225,11 @@ def test_running_check_twice_does_not_double_send(tmp_path):
     assert sec_client.call_count == 2  # polling itself always happens
     assert route.call_count == 1  # but the document is only ever fetched once
     assert generator.call_count == 1  # and the report is only ever generated once
-    assert notifier.flash_sent == ["ACME:2026-03-31"]  # sent exactly once
+
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.status == EarningsEventStatus.FLASH_SENT
+    assert event.delivery_status == DeliveryStatus.READY_FOR_DIGEST  # queued for the next digest, not emailed yet
+    assert notifier.digests_sent == []  # no email has gone out -- only a digest send does that
 
 
 # --- Source URL changed but content identical -----------------------------
@@ -241,7 +269,11 @@ def test_source_url_change_with_identical_content_is_not_treated_as_new(tmp_path
 
 
 @respx.mock
-def test_material_amendment_triggers_correction(tmp_path):
+def test_material_amendment_after_delivery_triggers_correction(tmp_path):
+    """An amendment that materially changes a figure only produces a
+    correction if the original was already delivered in a digest -- if it
+    hadn't gone out yet, the fix belongs in the still-pending report, not
+    a separate correction (see the next test)."""
     respx.get("https://example.com/10q_original.htm").mock(
         return_value=httpx.Response(200, content=b"<html>Revenue was $10,000,000 for the quarter.</html>", headers={"content-type": "text/html"})
     )
@@ -253,12 +285,20 @@ def test_material_amendment_triggers_correction(tmp_path):
         accession_number="0001-26-000010", items=[],
     )
     sec_client = FakeSecClient([original])
-    ctx, notifier, _ = build_ctx(tmp_path, sec_client)
     issuer = make_issuer()
+    ctx, notifier, generator = build_ctx(tmp_path, sec_client, issuers=[issuer])
 
     main_module.process_issuer(ctx, issuer)
-    assert notifier.full_sent == ["ACME:2026-03-31"]
-    assert notifier.corrections == []
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.status == EarningsEventStatus.FULL_REPORT_SENT
+    assert event.delivery_status == DeliveryStatus.READY_FOR_DIGEST
+
+    # A digest actually goes out, delivering the original report.
+    digest_time = datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc)
+    assert main_module.maybe_send_digest(ctx, digest_time, force=True) is True
+    assert len(notifier.digests_sent) == 1
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.DELIVERED
 
     amendment = make_filing(
         filing_type=FilingType.FORM_10Q, filing_form="10-Q/A", url="https://example.com/10q_amended.htm",
@@ -267,8 +307,18 @@ def test_material_amendment_triggers_correction(tmp_path):
     sec_client.filings.append(amendment)
     main_module.process_issuer(ctx, issuer)
 
-    assert notifier.full_sent == ["ACME:2026-03-31"]  # no duplicate full-report send
-    assert len(notifier.corrections) == 1
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.status == EarningsEventStatus.CORRECTED
+    assert event.delivery_status == DeliveryStatus.CORRECTED
+    assert len(event.correction_notes) == 1
+    assert generator.call_count == 1  # the report itself is not silently regenerated for a post-delivery correction
+
+    # The correction goes out in the next digest, and only the correction.
+    next_digest_time = digest_time + timedelta(hours=12)
+    assert main_module.maybe_send_digest(ctx, next_digest_time, force=True) is True
+    assert len(notifier.digests_sent) == 2
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.DELIVERED  # redelivered, and only once
 
 
 @respx.mock
@@ -284,10 +334,12 @@ def test_immaterial_amendment_does_not_trigger_correction(tmp_path):
         accession_number="0002-26-000010", items=[],
     )
     sec_client = FakeSecClient([original])
-    ctx, notifier, _ = build_ctx(tmp_path, sec_client)
     issuer = make_issuer(canonical_issuer_id="ACME2", primary_ticker="ACME2")
+    ctx, notifier, _ = build_ctx(tmp_path, sec_client, issuers=[issuer])
 
     main_module.process_issuer(ctx, issuer)
+    digest_time = datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc)
+    main_module.maybe_send_digest(ctx, digest_time, force=True)  # deliver the original
 
     amendment = make_filing(
         filing_type=FilingType.FORM_10Q, filing_form="10-Q/A", url="https://example.com/10q_amended.htm",
@@ -296,7 +348,49 @@ def test_immaterial_amendment_does_not_trigger_correction(tmp_path):
     sec_client.filings.append(amendment)
     main_module.process_issuer(ctx, issuer)
 
-    assert notifier.corrections == []  # a typo-only correction is not material
+    event = ctx.store.get_event("ACME2", "2026-03-31")
+    assert event.status != EarningsEventStatus.CORRECTED  # a typo-only correction is not material
+    assert event.delivery_status == DeliveryStatus.DELIVERED  # stays delivered, no re-send triggered
+    assert len(notifier.digests_sent) == 1  # only the original digest went out
+
+
+@respx.mock
+def test_material_amendment_before_delivery_regenerates_instead_of_correcting(tmp_path):
+    """If a material amendment arrives while the report is still only
+    READY_FOR_DIGEST (nothing emailed yet), the fix must land in the
+    still-pending report -- not as a separate correction, since nothing
+    wrong has reached the user yet."""
+    respx.get("https://example.com/10q_original.htm").mock(
+        return_value=httpx.Response(200, content=b"<html>Revenue was $10,000,000 for the quarter.</html>", headers={"content-type": "text/html"})
+    )
+    respx.get("https://example.com/10q_amended.htm").mock(
+        return_value=httpx.Response(200, content=b"<html>Revenue was $12,500,000 for the quarter.</html>", headers={"content-type": "text/html"})
+    )
+    original = make_filing(
+        filing_type=FilingType.FORM_10Q, filing_form="10-Q", url="https://example.com/10q_original.htm",
+        accession_number="0004-26-000010", items=[],
+    )
+    sec_client = FakeSecClient([original])
+    issuer = make_issuer(canonical_issuer_id="ACME4", primary_ticker="ACME4")
+    ctx, notifier, generator = build_ctx(tmp_path, sec_client, issuers=[issuer])
+
+    main_module.process_issuer(ctx, issuer)
+    event = ctx.store.get_event("ACME4", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.READY_FOR_DIGEST  # not delivered yet
+
+    amendment = make_filing(
+        filing_type=FilingType.FORM_10Q, filing_form="10-Q/A", url="https://example.com/10q_amended.htm",
+        accession_number="0004-26-000011", items=[],
+    )
+    sec_client.filings.append(amendment)
+    main_module.process_issuer(ctx, issuer)
+
+    event = ctx.store.get_event("ACME4", "2026-03-31")
+    assert event.status != EarningsEventStatus.CORRECTED
+    assert event.correction_notes == []
+    assert event.delivery_status == DeliveryStatus.READY_FOR_DIGEST  # still queued, now with corrected figures
+    assert generator.call_count == 2  # regenerated once to pick up the amended figure
+    assert notifier.digests_sent == []  # nothing has been emailed at all yet
 
 
 # --- Delayed transcript attaches silently, without a duplicate send --------
@@ -313,13 +407,15 @@ def test_delayed_transcript_attaches_without_resending(tmp_path):
     )
     sec_client = FakeSecClient([filing])
     transcript_monitor = FakeTranscriptMonitor(transcript=None)
-    ctx, notifier, _ = build_ctx(tmp_path, sec_client, transcript_monitor=transcript_monitor)
     issuer = make_issuer(canonical_issuer_id="ACME3", primary_ticker="ACME3", ir_url="https://ir.acme3.example.com")
+    ctx, notifier, generator = build_ctx(tmp_path, sec_client, transcript_monitor=transcript_monitor, issuers=[issuer])
 
     main_module.process_issuer(ctx, issuer)  # transcript not available yet
-    assert notifier.full_sent == ["ACME3:2026-03-31"]
+    assert generator.call_count == 1
 
     stored = ctx.store.get_event("ACME3", "2026-03-31")
+    assert stored.status == EarningsEventStatus.FULL_REPORT_SENT
+    assert stored.delivery_status == DeliveryStatus.READY_FOR_DIGEST
     assert not any(f.filing_type == FilingType.TRANSCRIPT for f in stored.filings)
 
     # Later cycle: transcript becomes available. No new SEC filing arrives.
@@ -330,7 +426,8 @@ def test_delayed_transcript_attaches_without_resending(tmp_path):
     )
     main_module.process_issuer(ctx, issuer)
 
-    assert notifier.full_sent == ["ACME3:2026-03-31"]  # still just one send
+    assert generator.call_count == 1  # still just one generation -- no duplicate report
+    assert notifier.digests_sent == []  # and definitely no email at this stage
     updated = ctx.store.get_event("ACME3", "2026-03-31")
     assert any(f.filing_type == FilingType.TRANSCRIPT for f in updated.filings)
 
@@ -385,13 +482,13 @@ def test_maybe_send_digest_sends_once_per_due_slot_not_on_every_call(tmp_path):
 
     first_call_at = datetime(2026, 3, 9, 11, 0, tzinfo=timezone.utc)  # ~6:00am ET
     assert main_module.maybe_send_digest(ctx, first_call_at) is True
-    assert notifier.digests_sent == 1
+    assert len(notifier.digests_sent) == 1
 
     # A second invocation a few minutes later (e.g. the next 15-min tick)
     # for the same slot must not send another digest.
     second_call_at = first_call_at + timedelta(minutes=15)
     assert main_module.maybe_send_digest(ctx, second_call_at) is False
-    assert notifier.digests_sent == 1
+    assert len(notifier.digests_sent) == 1
 
 
 def test_maybe_send_digest_sends_again_once_the_next_slot_arrives(tmp_path):
@@ -399,8 +496,129 @@ def test_maybe_send_digest_sends_again_once_the_next_slot_arrives(tmp_path):
 
     morning = datetime(2026, 3, 9, 11, 0, tzinfo=timezone.utc)  # ~6:00am ET
     main_module.maybe_send_digest(ctx, morning)
-    assert notifier.digests_sent == 1
+    assert len(notifier.digests_sent) == 1
 
     evening = datetime(2026, 3, 9, 23, 0, tzinfo=timezone.utc)  # ~6:00pm ET
     assert main_module.maybe_send_digest(ctx, evening) is True
-    assert notifier.digests_sent == 2
+    assert len(notifier.digests_sent) == 2
+
+
+def test_maybe_send_digest_sends_no_updates_email_when_nothing_pending(tmp_path):
+    ctx, notifier, _ = build_ctx(tmp_path, FakeSecClient([]))
+
+    main_module.maybe_send_digest(ctx, datetime(2026, 3, 9, 11, 0, tzinfo=timezone.utc), force=True)
+
+    assert len(notifier.digests_sent) == 1
+    subject, text_body, _, _ = notifier.digests_sent[0]
+    assert subject == digest_builder.NO_UPDATES_SUBJECT
+    assert digest_builder.NO_UPDATES_BODY in text_body
+
+
+# --- Digest delivery: exactly-once, SMTP-failure recovery, restart recovery -
+
+
+@respx.mock
+def test_digest_delivers_event_exactly_once(tmp_path):
+    """An event delivered in one digest must never appear in a later one,
+    even though the delivery-status query would otherwise keep matching it
+    if we forgot to flip it to DELIVERED."""
+    respx.get("https://example.com/8k.htm").mock(
+        return_value=httpx.Response(200, content=b"<html>Revenue was $10,000,000.</html>", headers={"content-type": "text/html"})
+    )
+    issuer = make_issuer()
+    ctx, notifier, _ = build_ctx(tmp_path, FakeSecClient([make_filing()]), issuers=[issuer])
+    main_module.process_issuer(ctx, issuer)
+
+    morning = datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc)
+    assert main_module.maybe_send_digest(ctx, morning, force=True) is True
+    assert len(notifier.digests_sent) == 1
+    _, first_text, _, _ = notifier.digests_sent[0]
+    assert "Acme, Inc." in first_text
+
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.DELIVERED
+    assert event.digest_id == morning.isoformat()
+
+    # Next slot: nothing new happened, so this must be a "no updates" digest,
+    # not a repeat of the same event.
+    evening = morning + timedelta(hours=12)
+    assert main_module.maybe_send_digest(ctx, evening, force=True) is True
+    assert len(notifier.digests_sent) == 2
+    subject, text_body, _, _ = notifier.digests_sent[1]
+    assert subject == digest_builder.NO_UPDATES_SUBJECT
+    assert "Acme, Inc." not in text_body
+
+
+@respx.mock
+def test_digest_recovers_after_smtp_failure(tmp_path):
+    """If sending fails, the event must stay pending (not DELIVERED) and the
+    digest checkpoint must not advance, so the very next check retries --
+    rather than the event being silently lost or double-counted."""
+    respx.get("https://example.com/8k.htm").mock(
+        return_value=httpx.Response(200, content=b"<html>Revenue was $10,000,000.</html>", headers={"content-type": "text/html"})
+    )
+    issuer = make_issuer()
+    ctx, notifier, _ = build_ctx(tmp_path, FakeSecClient([make_filing()]), issuers=[issuer])
+    main_module.process_issuer(ctx, issuer)
+
+    notifier.fail_next = True
+    slot = datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc)
+    assert main_module.maybe_send_digest(ctx, slot, force=True) is False
+    assert notifier.digests_sent == []
+
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.READY_FOR_DIGEST  # not marked delivered
+    history = ctx.store.list_digest_history()
+    assert history and history[-1][3] == "FAILED"
+
+    # A retry a few minutes later (next check tick, same slot) succeeds and
+    # delivers the very same event -- nothing was lost.
+    retry_at = slot + timedelta(minutes=15)
+    assert main_module.maybe_send_digest(ctx, retry_at, force=True) is True
+    assert len(notifier.digests_sent) == 1
+    event = ctx.store.get_event("ACME", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.DELIVERED
+
+
+@respx.mock
+def test_digest_recovers_after_application_restart(tmp_path):
+    """A READY_FOR_DIGEST event persisted before a simulated restart (a
+    fresh PipelineContext built against the same database file) must still
+    be picked up by the next digest -- delivery state lives in SQLite, not
+    in memory."""
+    respx.get("https://example.com/8k.htm").mock(
+        return_value=httpx.Response(200, content=b"<html>Revenue was $10,000,000.</html>", headers={"content-type": "text/html"})
+    )
+    issuer = make_issuer()
+    db_path = tmp_path / "state.db"
+    ctx, _, _ = build_ctx(tmp_path, FakeSecClient([make_filing()]), issuers=[issuer], database_path=db_path)
+    main_module.process_issuer(ctx, issuer)
+    ctx.store.close()  # simulate the process exiting before a digest ever ran
+
+    # "Restart": a brand-new context against the same database file.
+    ctx2, notifier2, _ = build_ctx(tmp_path, FakeSecClient([]), issuers=[issuer], database_path=db_path)
+    event = ctx2.store.get_event("ACME", "2026-03-31")
+    assert event.delivery_status == DeliveryStatus.READY_FOR_DIGEST  # survived the restart
+
+    assert main_module.maybe_send_digest(ctx2, datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc), force=True) is True
+    assert len(notifier2.digests_sent) == 1
+    delivered = ctx2.store.get_event("ACME", "2026-03-31")
+    assert delivered.delivery_status == DeliveryStatus.DELIVERED
+
+
+def test_digest_checkpoint_survives_restart_and_catches_up_a_missed_slot(tmp_path):
+    """The scheduler checkpoint itself (not just event state) is durable:
+    a slot missed because the process was down gets caught up on the next
+    invocation after restart, rather than silently skipped."""
+    db_path = tmp_path / "state.db"
+    ctx, notifier, _ = build_ctx(tmp_path, FakeSecClient([]), database_path=db_path)
+
+    morning = datetime(2026, 3, 9, 11, 0, tzinfo=timezone.utc)  # ~6:00am ET
+    assert main_module.maybe_send_digest(ctx, morning) is True
+    ctx.store.close()  # process exits; the 6pm slot is about to be missed entirely
+
+    # "Restart" long after the 6pm slot passed (simulating downtime).
+    ctx2, notifier2, _ = build_ctx(tmp_path, FakeSecClient([]), database_path=db_path)
+    late = datetime(2026, 3, 10, 2, 0, tzinfo=timezone.utc)  # well after 6pm ET, before next 6am
+    assert main_module.maybe_send_digest(ctx2, late) is True  # missed slot caught up, not skipped
+    assert len(notifier2.digests_sent) == 1

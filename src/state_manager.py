@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional, Protocol
 
-from src.models import EarningsEvent, EarningsEventStatus, Filing, QueuedNotification
+from src.models import DeliveryStatus, EarningsEvent, EarningsEventStatus, Filing
 
 # Reserved issuer_id used for the application-wide polling-cadence
 # checkpoint (see scheduler.py), which isn't tied to any one issuer.
@@ -39,15 +39,17 @@ class StateStore(Protocol):
 
     def list_events_by_status(self, statuses: list[EarningsEventStatus]) -> list[EarningsEvent]: ...
 
+    def list_events_by_delivery_status(self, statuses: list[DeliveryStatus]) -> list[EarningsEvent]: ...
+
     def list_all_events(self) -> list[EarningsEvent]: ...
 
     def get_last_checked(self, issuer_id: str, source: str) -> Optional[str]: ...
 
     def set_last_checked(self, issuer_id: str, source: str, timestamp_iso: str) -> None: ...
 
-    def queue_notification(self, subject: str, body: str) -> None: ...
+    def record_digest(self, digest_id: str, sent_at: str, event_count: int, digest_status: str) -> None: ...
 
-    def pop_pending_notifications(self) -> list[QueuedNotification]: ...
+    def list_digest_history(self) -> list[tuple[str, str, int, str]]: ...
 
     def close(self) -> None: ...
 
@@ -78,9 +80,11 @@ CREATE TABLE IF NOT EXISTS earnings_events (
     period_end_date TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     status TEXT NOT NULL,
+    delivery_status TEXT NOT NULL DEFAULT 'NEW',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (issuer_id, period_end_date)
 );
+CREATE INDEX IF NOT EXISTS idx_earnings_events_delivery_status ON earnings_events (delivery_status);
 
 CREATE TABLE IF NOT EXISTS source_checkpoints (
     issuer_id TEXT NOT NULL,
@@ -89,11 +93,14 @@ CREATE TABLE IF NOT EXISTS source_checkpoints (
     PRIMARY KEY (issuer_id, source)
 );
 
-CREATE TABLE IF NOT EXISTS notification_queue (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    subject TEXT NOT NULL,
-    body TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+-- Audit trail of every digest attempt (see main.maybe_send_digest). Events
+-- themselves (via delivery_status/digest_id) are the source of truth for
+-- exactly-once delivery; this table is a durable history/audit log only.
+CREATE TABLE IF NOT EXISTS digests (
+    digest_id TEXT PRIMARY KEY,
+    sent_at TEXT NOT NULL,
+    event_count INTEGER NOT NULL,
+    digest_status TEXT NOT NULL
 );
 """
 
@@ -189,16 +196,18 @@ class SqliteStateStore:
         with self._cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO earnings_events (issuer_id, period_end_date, payload_json, status, updated_at)
-                VALUES (?, ?, ?, ?, datetime('now'))
+                INSERT INTO earnings_events (issuer_id, period_end_date, payload_json, status, delivery_status, updated_at)
+                VALUES (?, ?, ?, ?, ?, datetime('now'))
                 ON CONFLICT (issuer_id, period_end_date)
-                DO UPDATE SET payload_json = excluded.payload_json, status = excluded.status, updated_at = excluded.updated_at
+                DO UPDATE SET payload_json = excluded.payload_json, status = excluded.status,
+                    delivery_status = excluded.delivery_status, updated_at = excluded.updated_at
                 """,
                 (
                     event.issuer_id,
                     event.period_end_date.isoformat(),
                     event.model_dump_json(),
                     event.status.value if isinstance(event.status, EarningsEventStatus) else event.status,
+                    event.delivery_status.value if isinstance(event.delivery_status, DeliveryStatus) else event.delivery_status,
                 ),
             )
 
@@ -210,6 +219,18 @@ class SqliteStateStore:
         with self._cursor() as cur:
             cur.execute(
                 f"SELECT payload_json FROM earnings_events WHERE status IN ({placeholders}) ORDER BY updated_at",
+                values,
+            )
+            return [EarningsEvent.model_validate_json(row[0]) for row in cur.fetchall()]
+
+    def list_events_by_delivery_status(self, statuses: list[DeliveryStatus]) -> list[EarningsEvent]:
+        if not statuses:
+            return []
+        placeholders = ",".join("?" for _ in statuses)
+        values = [s.value if isinstance(s, DeliveryStatus) else s for s in statuses]
+        with self._cursor() as cur:
+            cur.execute(
+                f"SELECT payload_json FROM earnings_events WHERE delivery_status IN ({placeholders}) ORDER BY updated_at",
                 values,
             )
             return [EarningsEvent.model_validate_json(row[0]) for row in cur.fetchall()]
@@ -239,26 +260,22 @@ class SqliteStateStore:
                 (issuer_id, source, timestamp_iso),
             )
 
-    def queue_notification(self, subject: str, body: str) -> None:
+    def record_digest(self, digest_id: str, sent_at: str, event_count: int, digest_status: str) -> None:
         with self._cursor() as cur:
             cur.execute(
-                "INSERT INTO notification_queue (subject, body) VALUES (?, ?)",
-                (subject, body),
+                """
+                INSERT INTO digests (digest_id, sent_at, event_count, digest_status)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (digest_id) DO UPDATE SET
+                    sent_at = excluded.sent_at, event_count = excluded.event_count, digest_status = excluded.digest_status
+                """,
+                (digest_id, sent_at, event_count, digest_status),
             )
 
-    def pop_pending_notifications(self) -> list[QueuedNotification]:
-        """Return everything queued since the last digest, atomically
-        removing it -- so a digest send can never include the same
-        notification twice, and nothing queued mid-send is lost."""
+    def list_digest_history(self) -> list[tuple[str, str, int, str]]:
         with self._cursor() as cur:
-            cur.execute("SELECT id, subject, body, created_at FROM notification_queue ORDER BY id")
-            rows = cur.fetchall()
-            if rows:
-                cur.execute("DELETE FROM notification_queue WHERE id <= ?", (rows[-1][0],))
-            return [
-                QueuedNotification(id=row[0], subject=row[1], body=row[2], created_at=row[3])
-                for row in rows
-            ]
+            cur.execute("SELECT digest_id, sent_at, event_count, digest_status FROM digests ORDER BY sent_at")
+            return list(cur.fetchall())
 
     def close(self) -> None:
         self._conn.close()

@@ -1,9 +1,7 @@
 import smtplib
-from datetime import date, datetime, timezone
 
 import pytest
 
-from src.models import ActiveStatus, EarningsEvent, Issuer, IssuerType, QueuedNotification, SecurityType
 from src.notification_service import NotificationService
 
 
@@ -41,114 +39,68 @@ def reset_fake_smtp_instances():
     FakeSmtp.instances.clear()
 
 
-class FakeQueueStore:
-    """Minimal stand-in for the two StateStore methods NotificationService
-    actually needs, so these tests don't have to spin up SQLite."""
-
-    def __init__(self) -> None:
-        self.queued: list[tuple[str, str]] = []
-        self._next_id = 1
-
-    def queue_notification(self, subject: str, body: str) -> None:
-        self.queued.append((subject, body))
-
-    def pop_pending_notifications(self) -> list[QueuedNotification]:
-        items = [
-            QueuedNotification(id=self._next_id + i, subject=s, body=b, created_at=datetime.now(timezone.utc))
-            for i, (s, b) in enumerate(self.queued)
-        ]
-        self._next_id += len(self.queued)
-        self.queued.clear()
-        return items
-
-
-def make_issuer() -> Issuer:
-    return Issuer(
-        canonical_issuer_id="ACME",
-        legal_name="Acme, Inc.",
-        primary_ticker="ACME",
-        exchange="Nasdaq",
-        country_of_incorporation="United States (Delaware)",
-        reporting_jurisdiction="US / SEC",
-        issuer_type=IssuerType.DOMESTIC,
-        active_status=ActiveStatus.ACTIVE,
-        security_type=SecurityType.COMMON_STOCK,
-    )
-
-
-def make_event() -> EarningsEvent:
-    return EarningsEvent(
-        issuer_id="ACME",
-        period_end_date=date(2026, 3, 31),
-        fiscal_year=2026,
-        fiscal_quarter=1,
-        fiscal_period_label="Q1 FY2026",
-        flash_report_markdown="# Flash body",
-        full_report_markdown="# Full report body",
-    )
-
-
-def make_service(store: FakeQueueStore | None = None, **overrides) -> NotificationService:
+def make_service(**overrides) -> NotificationService:
     defaults = dict(
         smtp_host="smtp.example.com", smtp_port=587, smtp_username="", smtp_password="",
         smtp_use_tls=True, email_from="alerts@example.com",
     )
     defaults.update(overrides)
-    return NotificationService(store=store if store is not None else FakeQueueStore(), **defaults)
+    return NotificationService(**defaults)
 
 
-# --- Individual events queue instead of sending immediately ----------------
+# --- send_digest_email ----------------------------------------------------
 
 
-def test_send_flash_queues_instead_of_sending(monkeypatch):
+def test_send_digest_email_skips_when_no_recipients(monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    make_service(store=store).send_flash(make_issuer(), make_event(), recipients=["research@example.com"])
-
-    assert FakeSmtp.instances == []  # nothing sent immediately
-    assert len(store.queued) == 1
-    subject, body = store.queued[0]
-    assert "Acme, Inc." in subject
-    assert "Flash body" in body
-
-
-def test_send_full_report_queues_full_report_markdown(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    make_service(store=store).send_full_report(make_issuer(), make_event(), recipients=["research@example.com"])
-
+    make_service().send_digest_email("Subject", "text body", "<p>html body</p>", recipients=[])
     assert FakeSmtp.instances == []
-    assert len(store.queued) == 1
-    _, body = store.queued[0]
-    assert "Full report body" in body
-    assert "Flash body" not in body
 
 
-def test_send_correction_queues_with_summary_and_correction_tag(monkeypatch):
+def test_send_digest_email_dry_run_does_not_connect(monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    make_service(store=store).send_correction(
-        make_issuer(), make_event(), recipients=["research@example.com"],
-        correction_summary="Revenue was restated from $10M to $11M.",
+    make_service(dry_run=True).send_digest_email(
+        "Subject", "text body", "<p>html body</p>", recipients=["research@example.com"]
+    )
+    assert FakeSmtp.instances == []
+
+
+def test_send_digest_email_sends_both_text_and_html_parts(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    service = make_service(smtp_username="user", smtp_password="pass")
+
+    service.send_digest_email(
+        "Earnings Monitor Digest – August 05, 2026",
+        "plain text digest body",
+        "<h1>html digest body</h1>",
+        recipients=["research@example.com"],
     )
 
-    assert FakeSmtp.instances == []
-    assert len(store.queued) == 1
-    subject, body = store.queued[0]
-    assert "CORRECTION" in subject
-    assert "Revenue was restated" in body
+    assert len(FakeSmtp.instances) == 1
+    smtp = FakeSmtp.instances[0]
+    assert smtp.started_tls is True
+    assert smtp.login_called_with == ("user", "pass")
+    assert len(smtp.sent) == 1
+    from_addr, to_addrs, message = smtp.sent[0]
+    assert from_addr == "alerts@example.com"
+    assert to_addrs == ["research@example.com"]
+    assert "plain text digest body" in message
+    assert "html digest body" in message
 
 
-def test_send_flash_dry_run_does_not_queue(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    make_service(store=store, dry_run=True).send_flash(make_issuer(), make_event(), recipients=["research@example.com"])
+def test_send_digest_email_raises_after_retries_exhausted(monkeypatch):
+    class AlwaysFailingSmtp(FakeSmtp):
+        def __enter__(self):
+            raise smtplib.SMTPConnectError(421, "connection refused")
 
-    assert FakeSmtp.instances == []
-    assert store.queued == []
+    monkeypatch.setattr(smtplib, "SMTP", AlwaysFailingSmtp)
+    service = make_service(max_retries=2)
+
+    with pytest.raises(smtplib.SMTPConnectError):
+        service.send_digest_email("Subject", "text", "<p>html</p>", recipients=["research@example.com"])
 
 
-# --- send_test_email still sends immediately (it tests SMTP itself) --------
+# --- send_test_email -------------------------------------------------------
 
 
 def test_send_test_email_delivers_to_recipients(monkeypatch):
@@ -157,58 +109,3 @@ def test_send_test_email_delivers_to_recipients(monkeypatch):
 
     assert len(FakeSmtp.instances) == 1
     assert FakeSmtp.instances[0].sent[0][1] == ["research@example.com"]
-
-
-# --- send_digest --------------------------------------------------------
-
-
-def test_send_digest_sends_no_new_updates_when_queue_empty(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    service = make_service(store=store)
-
-    service.send_digest(["research@example.com"], now=datetime(2026, 8, 5, 10, 0, tzinfo=timezone.utc))
-
-    assert len(FakeSmtp.instances) == 1
-    _, to_addrs, message = FakeSmtp.instances[0].sent[0]
-    assert to_addrs == ["research@example.com"]
-    assert "No New Updates" in message
-
-
-def test_send_digest_includes_all_queued_items_and_drains_queue(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    service = make_service(store=store)
-    service.send_flash(make_issuer(), make_event(), recipients=["research@example.com"])
-    service.send_correction(
-        make_issuer(), make_event(), recipients=["research@example.com"],
-        correction_summary="Revenue restated from $10M to $11M.",
-    )
-
-    service.send_digest(["research@example.com"])
-
-    assert len(FakeSmtp.instances) == 1
-    _, _, message = FakeSmtp.instances[0].sent[0]
-    assert "Flash body" in message
-    assert "Revenue restated" in message
-    assert store.queued == []  # drained
-
-
-def test_send_digest_skips_smtp_when_no_recipients(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    make_service(store=store).send_digest([])
-
-    assert FakeSmtp.instances == []
-
-
-def test_send_digest_dry_run_does_not_send_or_drain_queue(monkeypatch):
-    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
-    store = FakeQueueStore()
-    store.queue_notification("Some subject", "Some body")
-    service = make_service(store=store, dry_run=True)
-
-    service.send_digest(["research@example.com"])
-
-    assert FakeSmtp.instances == []
-    assert len(store.queued) == 1  # preserved for a real send later
