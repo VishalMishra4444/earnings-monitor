@@ -7,6 +7,7 @@ Usage:
     python -m src.main regenerate --event-id EVENT_ID
     python -m src.main list-pending
     python -m src.main health-check
+    python -m src.main send-digest [--force] [--dry-run]
     python -m src.main send-test-email
 
 Designed to be invoked frequently (e.g. every 15 minutes via GitHub Actions
@@ -15,6 +16,12 @@ so the *business* polling cadence (15 min during US reporting hours, hourly
 otherwise) is correct even though the *trigger* cadence is fixed. Targeted
 invocations (--ticker/--issuer-id, replay, regenerate) always run
 immediately, bypassing the schedule gate.
+
+Notifications are never emailed immediately: a flash/full report/correction
+is composed and queued, and `check` (every invocation, regardless of the
+polling-cadence gate above) sends a combined digest -- or a "No New
+Updates" email -- whenever a 6:00am/6:00pm America/New_York slot is due.
+`send-digest` sends/evaluates that same digest on demand.
 """
 from __future__ import annotations
 
@@ -64,6 +71,10 @@ logger = logging.getLogger("earnings_monitor")
 # How long a fully-sent event sits open (in case a late transcript or
 # amendment arrives) before `check` closes it out automatically.
 CLOSE_AFTER = timedelta(days=3)
+
+# Source key for the digest-send checkpoint, stored the same way as the
+# per-issuer polling checkpoint (see GLOBAL_SCHEDULER_SOURCE).
+DIGEST_SOURCE = "digest"
 
 _EIGHT_K_LIKE = frozenset({FilingType.FORM_8K, FilingType.FORM_6K})
 
@@ -152,6 +163,7 @@ def build_context(settings: Settings, llm_client: Optional[LlmClient] = None) ->
         smtp_use_tls=settings.smtp_use_tls,
         email_from=settings.email_from,
         dry_run=settings.dry_run,
+        store=store,
     )
     http_client = httpx.Client(
         timeout=settings.http_timeout_seconds, headers={"User-Agent": settings.sec_user_agent}
@@ -541,6 +553,26 @@ def process_issuer(ctx: PipelineContext, issuer: Issuer) -> None:
     _check_for_delayed_transcripts(ctx, issuer, frozenset(handled_event_keys))
 
 
+def maybe_send_digest(ctx: PipelineContext, now: Optional[datetime] = None, force: bool = False) -> bool:
+    """Send the twice-daily digest (6am/6pm America/New_York) if a slot is
+    due, draining whatever flash/full-report/correction notifications have
+    queued up since the last one -- or a "No New Updates" email if nothing
+    queued. Evaluated independently of `scheduler.is_due` (the per-issuer
+    polling gate) so a digest slot is never skipped just because a regular
+    check wasn't otherwise due.
+    """
+    now = now or datetime.now(timezone.utc)
+    last_digest_raw = ctx.store.get_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, DIGEST_SOURCE)
+    last_digest = datetime.fromisoformat(last_digest_raw) if last_digest_raw else None
+    if not force and not scheduler.is_digest_due(now, last_digest):
+        return False
+
+    ctx.notifier.send_digest(ctx.settings.email_recipients, now)
+    ctx.store.set_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, DIGEST_SOURCE, now.isoformat())
+    logger.info("digest sent for slot at %s", now.isoformat())
+    return True
+
+
 def close_stale_events(ctx: PipelineContext) -> None:
     now = datetime.now(timezone.utc)
     for event in ctx.store.list_events_by_status([EarningsEventStatus.FULL_REPORT_SENT]):
@@ -607,6 +639,12 @@ def cmd_check(settings: Settings, ticker: Optional[str], issuer_id: Optional[str
     try:
         if not targeted:
             now = datetime.now(timezone.utc)
+            # Evaluated on every invocation, independent of the polling-cadence
+            # gate below (and of --force, which only concerns that gate), so
+            # a 6am/6pm digest slot is never skipped just because a full
+            # check wasn't otherwise due yet.
+            maybe_send_digest(ctx, now)
+
             last_checked_raw = ctx.store.get_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, GLOBAL_SCHEDULER_SOURCE)
             last_checked = datetime.fromisoformat(last_checked_raw) if last_checked_raw else None
             if not force and not scheduler.is_due(now, last_checked):
@@ -742,6 +780,19 @@ def cmd_health_check(settings: Settings) -> int:
     return 0 if ok else 1
 
 
+def cmd_send_digest(settings: Settings, force: bool) -> int:
+    ctx = build_context(settings)
+    try:
+        sent = maybe_send_digest(ctx, force=force)
+        if not sent:
+            print("Not due for a digest yet (next slot is 6:00am or 6:00pm America/New_York); use --force to send now.")
+        else:
+            print(f"Digest {'(dry run, not actually sent) ' if settings.dry_run else ''}evaluated for {settings.email_recipients}.")
+    finally:
+        ctx.close()
+    return 0
+
+
 def cmd_send_test_email(settings: Settings) -> int:
     notifier = NotificationService(
         smtp_host=settings.smtp_host,
@@ -778,6 +829,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     subparsers.add_parser("list-pending", help="List all non-closed earnings events.")
     subparsers.add_parser("health-check", help="Check configuration, prompts, database, and env vars.")
+
+    digest_parser = subparsers.add_parser(
+        "send-digest", help="Send the 6am/6pm digest now if due (draining anything queued since the last one)."
+    )
+    digest_parser.add_argument("--force", action="store_true", help="Send now even if a digest slot isn't due yet.")
+    digest_parser.add_argument("--dry-run", action="store_true", help="Evaluate but do not actually send/drain the queue.")
+
     subparsers.add_parser("send-test-email", help="Send a test email to confirm SMTP delivery works.")
 
     args = parser.parse_args(argv)
@@ -799,6 +857,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return cmd_list_pending(settings)
     if args.command == "health-check":
         return cmd_health_check(settings)
+    if args.command == "send-digest":
+        return cmd_send_digest(settings, args.force)
     if args.command == "send-test-email":
         return cmd_send_test_email(settings)
     return 1

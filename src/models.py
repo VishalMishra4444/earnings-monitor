@@ -286,6 +286,16 @@ class EarningsEvent(BaseModel):
         return any(f.is_earnings_related for f in self.filings)
 
 
+class QueuedNotification(BaseModel):
+    """A composed (subject, body) notification awaiting inclusion in the
+    next digest email, rather than being sent immediately."""
+
+    id: int
+    subject: str
+    body: str
+    created_at: datetime
+
+
 class ReportValidationIssue(BaseModel):
     claim: str
     reason: str

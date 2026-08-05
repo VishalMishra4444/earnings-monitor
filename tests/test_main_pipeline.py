@@ -102,6 +102,7 @@ class FakeNotifier:
         self.flash_sent: list[str] = []
         self.full_sent: list[str] = []
         self.corrections: list[tuple[str, str]] = []
+        self.digests_sent: int = 0
 
     def send_flash(self, issuer, event, recipients):
         self.flash_sent.append(event.event_key())
@@ -111,6 +112,9 @@ class FakeNotifier:
 
     def send_correction(self, issuer, event, recipients, correction_summary):
         self.corrections.append((event.event_key(), correction_summary))
+
+    def send_digest(self, recipients, now=None):
+        self.digests_sent += 1
 
 
 def make_issuer(**overrides) -> Issuer:
@@ -371,3 +375,32 @@ def test_alias_ticker_and_primary_ticker_resolve_to_the_identical_issuer_object(
 
     assert primary is alias  # identical object: structurally impossible to double-process
     assert [i.canonical_issuer_id for i in registry.monitored_issuers()] == ["DRT"]
+
+
+# --- Digest scheduling (6am/6pm America/New_York) ---------------------------
+
+
+def test_maybe_send_digest_sends_once_per_due_slot_not_on_every_call(tmp_path):
+    ctx, notifier, _ = build_ctx(tmp_path, FakeSecClient([]))
+
+    first_call_at = datetime(2026, 3, 9, 11, 0, tzinfo=timezone.utc)  # ~6:00am ET
+    assert main_module.maybe_send_digest(ctx, first_call_at) is True
+    assert notifier.digests_sent == 1
+
+    # A second invocation a few minutes later (e.g. the next 15-min tick)
+    # for the same slot must not send another digest.
+    second_call_at = first_call_at + timedelta(minutes=15)
+    assert main_module.maybe_send_digest(ctx, second_call_at) is False
+    assert notifier.digests_sent == 1
+
+
+def test_maybe_send_digest_sends_again_once_the_next_slot_arrives(tmp_path):
+    ctx, notifier, _ = build_ctx(tmp_path, FakeSecClient([]))
+
+    morning = datetime(2026, 3, 9, 11, 0, tzinfo=timezone.utc)  # ~6:00am ET
+    main_module.maybe_send_digest(ctx, morning)
+    assert notifier.digests_sent == 1
+
+    evening = datetime(2026, 3, 9, 23, 0, tzinfo=timezone.utc)  # ~6:00pm ET
+    assert main_module.maybe_send_digest(ctx, evening) is True
+    assert notifier.digests_sent == 2

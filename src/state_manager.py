@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional, Protocol
 
-from src.models import EarningsEvent, EarningsEventStatus, Filing
+from src.models import EarningsEvent, EarningsEventStatus, Filing, QueuedNotification
 
 # Reserved issuer_id used for the application-wide polling-cadence
 # checkpoint (see scheduler.py), which isn't tied to any one issuer.
@@ -44,6 +44,10 @@ class StateStore(Protocol):
     def get_last_checked(self, issuer_id: str, source: str) -> Optional[str]: ...
 
     def set_last_checked(self, issuer_id: str, source: str, timestamp_iso: str) -> None: ...
+
+    def queue_notification(self, subject: str, body: str) -> None: ...
+
+    def pop_pending_notifications(self) -> list[QueuedNotification]: ...
 
     def close(self) -> None: ...
 
@@ -83,6 +87,13 @@ CREATE TABLE IF NOT EXISTS source_checkpoints (
     source TEXT NOT NULL,
     last_checked_at TEXT NOT NULL,
     PRIMARY KEY (issuer_id, source)
+);
+
+CREATE TABLE IF NOT EXISTS notification_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
 
@@ -227,6 +238,27 @@ class SqliteStateStore:
                 """,
                 (issuer_id, source, timestamp_iso),
             )
+
+    def queue_notification(self, subject: str, body: str) -> None:
+        with self._cursor() as cur:
+            cur.execute(
+                "INSERT INTO notification_queue (subject, body) VALUES (?, ?)",
+                (subject, body),
+            )
+
+    def pop_pending_notifications(self) -> list[QueuedNotification]:
+        """Return everything queued since the last digest, atomically
+        removing it -- so a digest send can never include the same
+        notification twice, and nothing queued mid-send is lost."""
+        with self._cursor() as cur:
+            cur.execute("SELECT id, subject, body, created_at FROM notification_queue ORDER BY id")
+            rows = cur.fetchall()
+            if rows:
+                cur.execute("DELETE FROM notification_queue WHERE id <= ?", (rows[-1][0],))
+            return [
+                QueuedNotification(id=row[0], subject=row[1], body=row[2], created_at=row[3])
+                for row in rows
+            ]
 
     def close(self) -> None:
         self._conn.close()

@@ -148,6 +148,33 @@ def test_list_all_events_returns_everything(tmp_path: Path):
     store.close()
 
 
+def test_pop_pending_notifications_empty_when_nothing_queued(tmp_path: Path):
+    store = SqliteStateStore(tmp_path / "state.db")
+    assert store.pop_pending_notifications() == []
+    store.close()
+
+
+def test_queue_notification_then_pop_returns_it_in_order(tmp_path: Path):
+    store = SqliteStateStore(tmp_path / "state.db")
+    store.queue_notification("Subject 1", "Body 1")
+    store.queue_notification("Subject 2", "Body 2")
+
+    items = store.pop_pending_notifications()
+
+    assert [i.subject for i in items] == ["Subject 1", "Subject 2"]
+    assert [i.body for i in items] == ["Body 1", "Body 2"]
+    store.close()
+
+
+def test_pop_pending_notifications_drains_the_queue(tmp_path: Path):
+    store = SqliteStateStore(tmp_path / "state.db")
+    store.queue_notification("Subject", "Body")
+    store.pop_pending_notifications()
+
+    assert store.pop_pending_notifications() == []
+    store.close()
+
+
 def test_checkpoint_round_trip(tmp_path: Path):
     store = SqliteStateStore(tmp_path / "state.db")
     assert store.get_last_checked("ACME", "sec") is None

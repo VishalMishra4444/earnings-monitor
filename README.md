@@ -78,7 +78,8 @@ src/
   scheduler.py            America/New_York, DST-aware polling-cadence rules
   report_generator.py    Renders prompts/*.md into Markdown reports via an LLM
   report_validator.py    Fact-checks a report against its source documents
-  notification_service.py  Sends flash/full/correction/test emails (SMTP)
+  notification_service.py  Queues flash/full/correction notifications for the
+                          twice-daily digest; sends the digest and test emails (SMTP)
   state_manager.py       Provider-neutral persistence interface + SQLite impl
   main.py                 CLI orchestration entrypoint (see Running below)
 tests/              Deterministic, offline unit tests (mocked HTTP/SMTP/LLM)
@@ -130,11 +131,26 @@ in the first place, since `issuer_registry` resolves every alias to the
 *same* canonical `Issuer` object before any filing is ever fetched.
 
 An amendment (`10-Q/A`, `8-K/A`, ...) always updates its event's filing
-list; a correction email is only sent if the amendment's content is
-compared against the original and found to **materially** change a
+list; a correction notification is only queued if the amendment's content
+is compared against the original and found to **materially** change a
 figure (a numeric-grounding diff) — a typo-only correction updates
 silently. A transcript that shows up after the full report already sent
 attaches to the event with no re-send.
+
+### Notifications: twice-daily digest, not immediate email
+
+Flash reports, full reports, and corrections are never emailed the moment
+they're generated. `NotificationService.send_flash`/`send_full_report`/
+`send_correction` compose the usual subject/body and queue them (SQLite
+`notification_queue` table) instead. `check` evaluates, on every invocation
+(independent of the 15-minute/hourly polling-cadence gate above, so a slot
+is never skipped), whether a digest slot — **6:00 a.m. or 6:00 p.m.
+America/New_York**, DST-aware — is due; if so, it sends one email with
+everything queued since the last digest, or a **"No New Updates"** email if
+nothing queued. `send-digest` sends/evaluates the same digest on demand
+(`--force` to bypass the due-check). `send-test-email` is the one
+notification that still sends immediately, since its purpose is to confirm
+SMTP delivery itself works.
 
 ### Event lifecycle
 
@@ -184,6 +200,7 @@ python -m src.main replay --ticker PDEX --accession ACCESSION_NUMBER  # reproces
 python -m src.main regenerate --event-id ACME:2026-03-31    # retry a VALIDATION_FAILED event
 python -m src.main list-pending                             # show all non-closed events
 python -m src.main health-check                             # verify config/prompts/db/env are sane
+python -m src.main send-digest --force                      # send the digest now regardless of the 6am/6pm gate
 python -m src.main send-test-email                          # confirm SMTP delivery works
 ```
 
