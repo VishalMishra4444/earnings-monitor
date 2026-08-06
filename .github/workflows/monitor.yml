@@ -1,14 +1,20 @@
 name: Earnings Monitor
 
+# DISABLED: the automatic schedule trigger below is intentionally removed.
+# Every scheduled run since 2026-08-03 has been failing immediately on
+# startup (Settings validation error: SMTP_PORT is set as an empty string,
+# which pydantic-settings can't parse as an int) because required secrets
+# were never configured in this repository. Rather than keep erroring on a
+# 15-minute cron, this workflow now only runs when someone explicitly
+# triggers it by hand (workflow_dispatch) -- it will not run on its own.
+#
+# To re-enable automatic polling once the repo's secrets (SEC_USER_AGENT,
+# SMTP_HOST/PORT/USERNAME/PASSWORD, EMAIL_FROM/EMAIL_TO, ANTHROPIC_API_KEY)
+# are configured under Settings > Secrets and variables > Actions, restore
+# a `schedule:` block like:
+#   schedule:
+#     - cron: "*/15 * * * *"
 on:
-  schedule:
-    # Fires every 15 minutes, unconditionally, in every timezone. The
-    # actual US-market-hours polling cadence (every 15 minutes from 6am to
-    # 11:45pm America/New_York on weekdays, hourly otherwise, DST-aware)
-    # is enforced inside `python -m src.main check` itself via
-    # src/scheduler.py -- most of these triggers outside that window are
-    # near-instant no-ops that just check the schedule and exit.
-    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
