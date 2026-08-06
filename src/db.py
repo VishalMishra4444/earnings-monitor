@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS earnings_events (
     digest_id INTEGER,
     is_amendment INTEGER NOT NULL DEFAULT 0,
     summary_json TEXT,
+    summary_generated_at TEXT,
     UNIQUE (ticker, fiscal_period_label)
 );
 CREATE INDEX IF NOT EXISTS idx_events_delivered ON earnings_events (delivered);
@@ -122,6 +123,7 @@ class EventRecord:
     digest_id: Optional[int]
     is_amendment: bool
     summary_json: Optional[str]
+    summary_generated_at: Optional[str]
 
 
 class Database:
@@ -302,10 +304,11 @@ class Database:
                 (now_iso, event_id),
             )
 
-    def set_summary(self, event_id: int, summary_json: str) -> None:
+    def set_summary(self, event_id: int, summary_json: str, generated_at: str) -> None:
         with self._cursor() as cur:
             cur.execute(
-                "UPDATE earnings_events SET summary_json = ? WHERE id = ?", (summary_json, event_id)
+                "UPDATE earnings_events SET summary_json = ?, summary_generated_at = ? WHERE id = ?",
+                (summary_json, generated_at, event_id),
             )
 
     def undelivered_events(self) -> list[EventRecord]:

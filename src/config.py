@@ -28,7 +28,9 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_use_tls: bool = True
     email_from: str = "alerts@example.com"
-    email_to: str = ""
+    # Destination for every digest and test email. Comma-separated if more
+    # than one address is ever needed.
+    digest_recipient: str = ""
 
     # LLM (AI summaries)
     anthropic_api_key: str = ""
@@ -51,8 +53,8 @@ class Settings(BaseSettings):
     dry_run: bool = False
 
     @property
-    def email_recipients(self) -> list[str]:
-        return [addr.strip() for addr in self.email_to.split(",") if addr.strip()]
+    def digest_recipients(self) -> list[str]:
+        return [addr.strip() for addr in self.digest_recipient.split(",") if addr.strip()]
 
     def ensure_directories(self) -> None:
         for path in (self.database_path.parent, self.source_cache_dir, self.log_dir):

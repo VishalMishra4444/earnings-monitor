@@ -26,6 +26,7 @@ from src.db import Database
 from src.fetching import MalformedDocumentError, ThrottledClient, fetch_and_parse, parse_document
 from src.foreign_client import ForeignClient
 from src.sec_client import RawFiling, SecClient
+from src.summarizer import AnthropicLlmClient, LlmClient, summarize_event
 
 logger = logging.getLogger("earnings_monitor")
 
@@ -63,11 +64,27 @@ class PipelineContext:
     db: Database
     sec_client: SecClient
     foreign_client: ForeignClient
+    llm_client: Optional[LlmClient]
 
     def close(self) -> None:
         self.sec_client.close()
         self.foreign_client.close()
         self.db.close()
+
+
+def _build_llm_client(settings: Settings) -> Optional[LlmClient]:
+    """AI summaries are best-effort: an unconfigured/broken LLM must never
+    stop filing detection and storage, which is the reliability-critical
+    half of `check`. Falls back to None (summarizer renders "unavailable"
+    placeholders) rather than raising."""
+    if not settings.anthropic_api_key:
+        logger.warning("ANTHROPIC_API_KEY not set; AI summaries will be unavailable")
+        return None
+    try:
+        return AnthropicLlmClient(api_key=settings.anthropic_api_key, model=settings.anthropic_model)
+    except Exception as exc:
+        logger.warning("could not initialize Anthropic client; AI summaries will be unavailable: %s", exc)
+        return None
 
 
 def build_context(settings: Settings) -> PipelineContext:
@@ -89,7 +106,15 @@ def build_context(settings: Settings) -> PipelineContext:
         timeout_seconds=settings.http_timeout_seconds,
         max_retries=settings.http_max_retries,
     )
-    return PipelineContext(settings=settings, registry=registry, db=db, sec_client=sec_client, foreign_client=foreign_client)
+    llm_client = _build_llm_client(settings)
+    return PipelineContext(
+        settings=settings,
+        registry=registry,
+        db=db,
+        sec_client=sec_client,
+        foreign_client=foreign_client,
+        llm_client=llm_client,
+    )
 
 
 # --- Filing collection -------------------------------------------------
@@ -175,6 +200,51 @@ def _amendment_is_material(ctx: PipelineContext, event_id: int, candidate: Fetch
     return True  # no prior filing of the same base form to compare against
 
 
+def _gather_event_documents(
+    ctx: PipelineContext, event_id: int, latest: FetchedCandidate
+) -> list[tuple[str, str]]:
+    """(title, text) pairs for every filing recorded against an event so
+    far, for feeding to the summarizer. The just-fetched candidate's text
+    is reused in place (no re-fetch); everything else is re-read from the
+    local content-hash cache written during the original fetch."""
+    documents: list[tuple[str, str]] = []
+    for record in ctx.db.filings_for_event(event_id):
+        if record.dedupe_key == latest.filing.dedupe_key():
+            documents.append((record.title or record.form_type, latest.text))
+            continue
+        if not record.sha256_hash:
+            continue
+        cache_path = ctx.settings.source_cache_dir / f"{record.sha256_hash}.bin"
+        if not cache_path.exists():
+            continue
+        try:
+            parsed = parse_document(cache_path.read_bytes(), "", base_url=record.url)
+        except MalformedDocumentError:
+            continue
+        documents.append((record.title or record.form_type, parsed.text))
+    return documents
+
+
+def _regenerate_summary(
+    ctx: PipelineContext, company: Company, event_id: int, fiscal_period_label: str, candidate: FetchedCandidate, now: datetime
+) -> None:
+    """Best-effort: an AI summary failure never blocks filing storage,
+    which already completed before this runs. Only called for events that
+    are still undelivered, so the summary always reflects the full set of
+    source documents that will actually go out in the next digest."""
+    documents = _gather_event_documents(ctx, event_id, candidate)
+    summary = summarize_event(
+        ctx.llm_client,
+        company_name=company.legal_name,
+        ticker=company.ticker,
+        fiscal_period_label=fiscal_period_label,
+        documents=documents,
+    )
+    ctx.db.set_summary(event_id, summary.to_json(), now.isoformat())
+    if summary.error:
+        logger.warning("AI summary for %s %s: %s", company.ticker, fiscal_period_label, summary.error)
+
+
 def _store_candidate(ctx: PipelineContext, company: Company, candidate: FetchedCandidate, now: datetime) -> bool:
     """Create/update the earnings event for a confirmed-earnings-related,
     freshly-fetched candidate document. Returns True if a new event or a
@@ -224,6 +294,11 @@ def _store_candidate(ctx: PipelineContext, company: Company, candidate: FetchedC
         dedupe_key=filing.dedupe_key(),
         fetched_at=now_iso,
     )
+
+    fresh_event = ctx.db.get_event_by_id(event_id)
+    if fresh_event is not None and not fresh_event.delivered:
+        _regenerate_summary(ctx, company, event_id, label, candidate, now)
+
     return digest_worthy
 
 
