@@ -1,71 +1,35 @@
-"""CLI entrypoint that orchestrates the full earnings-monitoring pipeline.
+"""CLI entrypoint for the earnings monitor.
 
 Usage:
-    python -m src.main validate-tickers
-    python -m src.main check [--ticker TICKER] [--issuer-id ISSUER_ID] [--dry-run] [--force]
-    python -m src.main replay --ticker TICKER --accession ACCESSION_NUMBER
-    python -m src.main regenerate --event-id EVENT_ID
-    python -m src.main list-pending
-    python -m src.main health-check
+    python -m src.main check
+    python -m src.main send-digest
     python -m src.main send-test-email
-
-Designed to be invoked frequently (e.g. every 15 minutes via GitHub Actions
-cron): `check` without --ticker/--issuer-id is gated by `scheduler.is_due`
-so the *business* polling cadence (15 min during US reporting hours, hourly
-otherwise) is correct even though the *trigger* cadence is fixed. Targeted
-invocations (--ticker/--issuer-id, replay, regenerate) always run
-immediately, bypassing the schedule gate.
+    python -m src.main health-check
+    python -m src.main run              # persistent scheduler (see src/scheduler.py)
 """
 from __future__ import annotations
 
 import argparse
-import csv
-import hashlib
 import logging
 import logging.handlers
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 import httpx
 
-from src import scheduler
-from src.configuration import Settings, get_settings
-from src.document_parser import MalformedDocumentError, ParsedDocument, parse_document
-from src.filing_classifier import is_exhibit_99_earnings_content, is_exhibit_99_filename
-from src.foreign_filing_client import ForeignFilingClient
-from src.ir_monitor import IrMonitor
-from src.issuer_registry import IssuerRegistry
-from src.models import (
-    EarningsEvent,
-    EarningsEventStatus,
-    Filing,
-    FilingType,
-    Issuer,
-)
-from src.notification_service import NotificationService
-from src.period_matcher import (
-    derive_pregeneration_status,
-    filings_differ_materially,
-    find_amended_filing,
-    group_filings_into_events,
-    merge_into_state,
-)
-from src.report_generator import AnthropicLlmClient, LlmClient, ReportGenerator, choose_report_kind
-from src.report_validator import ReportValidator
-from src.sec_client import SecClient
-from src.state_manager import GLOBAL_SCHEDULER_ISSUER_ID, GLOBAL_SCHEDULER_SOURCE, SqliteStateStore, StateStore
-from src.transcript_monitor import TranscriptMonitor
+from src import classify
+from src.config import Company, CompanyRegistry, Settings, get_settings
+from src.db import Database
+from src.fetching import MalformedDocumentError, ThrottledClient, fetch_and_parse, parse_document
+from src.foreign_client import ForeignClient
+from src.sec_client import RawFiling, SecClient
 
 logger = logging.getLogger("earnings_monitor")
 
-# How long a fully-sent event sits open (in case a late transcript or
-# amendment arrives) before `check` closes it out automatically.
-CLOSE_AFTER = timedelta(days=3)
-
-_EIGHT_K_LIKE = frozenset({FilingType.FORM_8K, FilingType.FORM_6K})
+_CURRENT_REPORT_FORMS = frozenset({"8-K", "8-K/A", "6-K", "6-K/A"})
 
 
 def configure_logging(settings: Settings) -> None:
@@ -95,29 +59,23 @@ def configure_logging(settings: Settings) -> None:
 @dataclass
 class PipelineContext:
     settings: Settings
-    registry: IssuerRegistry
-    store: StateStore
+    registry: CompanyRegistry
+    db: Database
     sec_client: SecClient
-    foreign_client: ForeignFilingClient
-    ir_monitor: IrMonitor
-    transcript_monitor: TranscriptMonitor
-    generator: ReportGenerator
-    validator: ReportValidator
-    notifier: NotificationService
-    http_client: httpx.Client
+    foreign_client: ForeignClient
 
     def close(self) -> None:
         self.sec_client.close()
         self.foreign_client.close()
-        self.ir_monitor.close()
-        self.http_client.close()
-        self.store.close()
+        self.db.close()
 
 
-def build_context(settings: Settings, llm_client: Optional[LlmClient] = None) -> PipelineContext:
+def build_context(settings: Settings) -> PipelineContext:
     settings.ensure_directories()
-    registry = IssuerRegistry.load(settings.config_dir)
-    store = SqliteStateStore(settings.database_path)
+    registry = CompanyRegistry.load(settings.config_dir)
+    db = Database(settings.database_path)
+    for company in registry.all():
+        db.upsert_company(company)
 
     sec_client = SecClient(
         user_agent=settings.sec_user_agent,
@@ -125,682 +83,280 @@ def build_context(settings: Settings, llm_client: Optional[LlmClient] = None) ->
         timeout_seconds=settings.http_timeout_seconds,
         max_retries=settings.http_max_retries,
     )
-    foreign_client = ForeignFilingClient(
-        requests_per_second=settings.ir_requests_per_second,
+    foreign_client = ForeignClient(
+        user_agent=settings.sec_user_agent,
+        requests_per_second=settings.foreign_requests_per_second,
         timeout_seconds=settings.http_timeout_seconds,
         max_retries=settings.http_max_retries,
-        user_agent=settings.sec_user_agent,
     )
-    ir_monitor = IrMonitor(
-        requests_per_second=settings.ir_requests_per_second,
-        timeout_seconds=settings.http_timeout_seconds,
-        max_retries=settings.http_max_retries,
-        user_agent=settings.sec_user_agent,
-    )
-    transcript_monitor = TranscriptMonitor(ir_monitor)
-
-    resolved_llm_client = llm_client or AnthropicLlmClient(
-        api_key=settings.anthropic_api_key, model=settings.anthropic_model
-    )
-    generator = ReportGenerator(resolved_llm_client, settings.prompts_dir)
-    validator = ReportValidator(resolved_llm_client, settings.prompts_dir)
-    notifier = NotificationService(
-        smtp_host=settings.smtp_host,
-        smtp_port=settings.smtp_port,
-        smtp_username=settings.smtp_username,
-        smtp_password=settings.smtp_password,
-        smtp_use_tls=settings.smtp_use_tls,
-        email_from=settings.email_from,
-        dry_run=settings.dry_run,
-    )
-    http_client = httpx.Client(
-        timeout=settings.http_timeout_seconds, headers={"User-Agent": settings.sec_user_agent}
-    )
-
-    return PipelineContext(
-        settings=settings,
-        registry=registry,
-        store=store,
-        sec_client=sec_client,
-        foreign_client=foreign_client,
-        ir_monitor=ir_monitor,
-        transcript_monitor=transcript_monitor,
-        generator=generator,
-        validator=validator,
-        notifier=notifier,
-        http_client=http_client,
-    )
+    return PipelineContext(settings=settings, registry=registry, db=db, sec_client=sec_client, foreign_client=foreign_client)
 
 
-# --- Document fetching, caching, and validation -----------------------------
+# --- Filing collection -------------------------------------------------
 
 
-def fetch_document(ctx: PipelineContext, filing: Filing) -> Optional[ParsedDocument]:
-    """Fetch (or load from local cache), validate, and parse a filing's
-    source document, populating `filing.sha256_hash`/`local_cached_file_path`
-    on success. Returns None (after logging) on any network or malformed-
-    content failure, so callers can degrade gracefully instead of crashing
-    the whole run over one bad document.
-    """
-    if filing.local_cached_file_path and Path(filing.local_cached_file_path).exists():
-        content = Path(filing.local_cached_file_path).read_bytes()
-        try:
-            return parse_document(content, filing.content_type or "", base_url=filing.url)
-        except MalformedDocumentError as exc:
-            logger.warning("cached document for %s is malformed: %s", filing.url, exc)
-            return None
-
+def _collect_sec_candidates(ctx: PipelineContext, company: Company) -> list[RawFiling]:
+    """Recent SEC filings, plus (for unresolved 8-K/6-Ks) their Exhibit 99.x
+    candidates so exhibit content can confirm earnings-relatedness even
+    when the item/title signal alone doesn't."""
     try:
-        response = ctx.http_client.get(filing.url, timeout=ctx.settings.http_timeout_seconds)
-        response.raise_for_status()
+        filings = ctx.sec_client.get_recent_filings(company)
     except httpx.HTTPError as exc:
-        logger.warning("failed to fetch source document %s: %s", filing.url, exc)
-        return None
+        logger.error("SEC lookup failed for %s: %s", company.ticker, exc)
+        return []
 
-    content = response.content
-    content_type = response.headers.get("content-type", "")
-
-    try:
-        parsed = parse_document(content, content_type, base_url=filing.url)
-    except MalformedDocumentError as exc:
-        logger.warning("malformed document at %s: %s", filing.url, exc)
-        return None
-
-    sha256_hash = hashlib.sha256(content).hexdigest()
-    cache_path = ctx.settings.source_cache_dir / f"{sha256_hash}.bin"
-    if not cache_path.exists():
-        cache_path.write_bytes(content)
-
-    filing.sha256_hash = sha256_hash
-    filing.local_cached_file_path = str(cache_path)
-    filing.content_type = content_type
-    return parsed
-
-
-# --- Filing collection --------------------------------------------------
-
-
-def collect_filings_for_issuer(ctx: PipelineContext, issuer: Issuer) -> list[Filing]:
-    filings: list[Filing] = []
-
-    if issuer.sec_cik:
-        try:
-            sec_filings = ctx.sec_client.get_recent_filings(issuer)
-        except httpx.HTTPError as exc:
-            logger.error("SEC lookup failed for %s: %s", issuer.canonical_issuer_id, exc)
-            sec_filings = []
-
-        for filing in sec_filings:
-            if filing.filing_type in _EIGHT_K_LIKE and not filing.is_earnings_related:
-                # Not every 8-K/6-K is an earnings announcement: remember we
-                # evaluated it (so we don't re-evaluate every 15 minutes)
-                # but never surface it as a document/event.
-                if not ctx.store.has_seen_filing(filing.dedupe_key()):
-                    ctx.store.record_filing_seen(filing)
-                continue
-            filings.append(filing)
-
-        # For earnings-related 8-Ks/6-Ks not yet seen, pull in Exhibit 99.x
-        # documents (press release / financial tables furnished with it).
-        for filing in list(filings):
-            if (
-                filing.source == "sec"
-                and filing.filing_type in _EIGHT_K_LIKE
-                and not ctx.store.has_seen_filing(filing.dedupe_key())
-            ):
-                try:
-                    filings.extend(ctx.sec_client.get_filing_exhibits(issuer, filing))
-                except httpx.HTTPError as exc:
-                    logger.error("exhibit lookup failed for %s %s: %s", issuer.canonical_issuer_id, filing.accession_number, exc)
-
-    if issuer.filings_url:
-        try:
-            filings.extend(ctx.foreign_client.get_recent_filings(issuer))
-        except httpx.HTTPError as exc:
-            logger.error("foreign filings lookup failed for %s: %s", issuer.canonical_issuer_id, exc)
-
-    if issuer.ir_url:
-        try:
-            filings.extend(ctx.ir_monitor.find_earnings_announcements(issuer))
-        except httpx.HTTPError as exc:
-            logger.error("IR monitor lookup failed for %s: %s", issuer.canonical_issuer_id, exc)
-
-    return filings
-
-
-def _dedupe_against_state(
-    ctx: PipelineContext, issuer: Issuer, filings: list[Filing]
-) -> tuple[list[Filing], dict[str, ParsedDocument]]:
-    """Filter out filings already recorded by exact identity (dedupe_key),
-    then fetch+hash the remainder and filter out any whose *content* matches
-    a document already seen at a different URL (the "URL changed but the
-    document is unchanged" case). Every survivor has been fetched, parsed,
-    and cached exactly once; the parsed content is returned alongside (keyed
-    by filing URL) so later stages never have to re-fetch it.
-    """
-    genuinely_new: list[Filing] = []
-    fresh_documents: dict[str, ParsedDocument] = {}
-
+    candidates = list(filings)
     for filing in filings:
-        if ctx.store.has_seen_filing(filing.dedupe_key()):
+        if filing.form_type not in _CURRENT_REPORT_FORMS:
             continue
-
-        parsed = fetch_document(ctx, filing)
-        if parsed is None:
-            continue  # network failure or malformed content; skip this run, retry next check
-
-        if filing.sha256_hash and ctx.store.has_seen_content_hash(filing.sha256_hash):
-            logger.info("skipping %s: identical content already seen at a different URL", filing.url)
-            ctx.store.record_filing_seen(filing)
+        if ctx.db.has_seen_document(filing.dedupe_key()):
             continue
+        try:
+            candidates.extend(ctx.sec_client.get_filing_exhibits(company, filing))
+        except httpx.HTTPError as exc:
+            logger.error("exhibit lookup failed for %s %s: %s", company.ticker, filing.accession_number, exc)
+    return candidates
 
-        ctx.store.record_filing_seen(filing)
-        if filing.sha256_hash:
-            ctx.store.record_content_hash(filing.sha256_hash, issuer.canonical_issuer_id, filing.url)
 
-        # Now that we have the exhibit's actual content, confirm whether an
-        # SEC Exhibit 99.x candidate is genuinely earnings-related.
-        if filing.source == "sec" and not filing.is_earnings_related and is_exhibit_99_filename(filing.title):
-            if is_exhibit_99_earnings_content(parsed.text):
+def _resolve_current_report_classification(candidates: list[RawFiling]) -> None:
+    """Promote an 8-K/6-K to is_earnings_related=True if any of its fetched
+    Exhibit 99.x candidates turned out to contain earnings content. Mutates
+    in place; candidates must already have is_earnings_related set from
+    exhibit content classification (done during document fetch)."""
+    by_accession: dict[str, list[RawFiling]] = {}
+    for c in candidates:
+        if c.exhibit_of:
+            by_accession.setdefault(c.exhibit_of, []).append(c)
+
+    for filing in candidates:
+        if filing.form_type in _CURRENT_REPORT_FORMS and not filing.is_earnings_related and not filing.exhibit_of:
+            exhibits = by_accession.get(filing.accession_number or "", [])
+            if any(e.is_earnings_related for e in exhibits):
                 filing.is_earnings_related = True
                 filing.classification_reasons.append("exhibit content confirmed quarterly/annual results")
-        if filing.filing_type not in _EIGHT_K_LIKE and filing.source != "sec":
-            filing.is_earnings_related = True
-
-        fresh_documents[filing.url] = parsed
-        genuinely_new.append(filing)
-
-    kept = [f for f in genuinely_new if f.is_earnings_related or f.filing_type not in _EIGHT_K_LIKE]
-    kept_urls = {f.url for f in kept}
-    return kept, {url: doc for url, doc in fresh_documents.items() if url in kept_urls}
 
 
-# --- Event processing --------------------------------------------------
+# --- Document fetch + dedup ---------------------------------------------
 
 
-def _handle_amendments(
-    ctx: PipelineContext,
-    issuer: Issuer,
-    event: EarningsEvent,
-    new_filings: list[Filing],
-    fresh_documents: dict[str, ParsedDocument],
-) -> None:
-    """For each newly-arrived filing that amends one already on the event,
-    compare content and -- only if the amendment materially changes a
-    figure or disclosure, and the event has already been sent -- mark the
-    event CORRECTED and send a correction notification. Immaterial
-    amendments (typos, formatting) update the event silently.
-    """
-    for candidate in new_filings:
-        original = find_amended_filing(event, candidate)
-        if original is None:
+@dataclass
+class FetchedCandidate:
+    filing: RawFiling
+    text: str
+    sha256_hash: str
+
+
+def _fetch_candidate(ctx: PipelineContext, client: ThrottledClient, filing: RawFiling) -> Optional[FetchedCandidate]:
+    parsed = fetch_and_parse(client, filing.url, ctx.settings.source_cache_dir)
+    if parsed is None:
+        return None
+    if filing.exhibit_of and classify.is_exhibit_99_earnings_content(parsed.text):
+        filing.is_earnings_related = True
+        filing.classification_reasons.append("exhibit content contains quarterly/annual results language")
+    return FetchedCandidate(filing=filing, text=parsed.text, sha256_hash=parsed.sha256_hash)
+
+
+# --- Event processing ----------------------------------------------------
+
+
+def _amendment_is_material(ctx: PipelineContext, event_id: int, candidate: FetchedCandidate) -> bool:
+    base_form = candidate.filing.form_type[:-2] if candidate.filing.is_amendment else candidate.filing.form_type
+    for existing in ctx.db.filings_for_event(event_id):
+        if existing.form_type != base_form or not existing.sha256_hash:
             continue
-
-        original_doc = fresh_documents.get(original.url) or fetch_document(ctx, original)
-        candidate_doc = fresh_documents.get(candidate.url) or fetch_document(ctx, candidate)
-        if original_doc is None or candidate_doc is None:
-            continue
-
-        material = filings_differ_materially(original_doc.text, candidate_doc.text)
-        already_sent = event.status in (EarningsEventStatus.FLASH_SENT, EarningsEventStatus.FULL_REPORT_SENT)
-
-        if material and already_sent:
-            note = f"Amendment {candidate.filing_form or candidate.filing_type.value} ({candidate.url}) materially changed the previously reported figures."
-            event.correction_notes.append(note)
-            event.status = EarningsEventStatus.CORRECTED
-            ctx.notifier.send_correction(issuer, event, ctx.settings.email_recipients, note)
-            logger.info("sent correction for %s %s", issuer.canonical_issuer_id, event.fiscal_period_label)
-        elif not material:
-            logger.info(
-                "amendment for %s %s did not materially change figures; updating silently",
-                issuer.canonical_issuer_id,
-                event.fiscal_period_label,
-            )
+        cache_path = ctx.settings.source_cache_dir / f"{existing.sha256_hash}.bin"
+        if not cache_path.exists():
+            return True  # can't compare; be conservative and treat as material
+        try:
+            original_doc = parse_document(cache_path.read_bytes(), "", base_url=existing.url)
+        except MalformedDocumentError:
+            return True
+        return classify.differs_materially(original_doc.text, candidate.text)
+    return True  # no prior filing of the same base form to compare against
 
 
-def _gather_source_documents(
-    ctx: PipelineContext, event: EarningsEvent, fresh_documents: dict[str, ParsedDocument]
-) -> dict[str, ParsedDocument]:
-    documents: dict[str, ParsedDocument] = {}
-    for filing in event.filings:
-        parsed = fresh_documents.get(filing.url) or fetch_document(ctx, filing)
-        if parsed is not None:
-            documents[filing.url] = parsed
-    return documents
+def _store_candidate(ctx: PipelineContext, company: Company, candidate: FetchedCandidate, now: datetime) -> bool:
+    """Create/update the earnings event for a confirmed-earnings-related,
+    freshly-fetched candidate document. Returns True if a new event or a
+    material amendment reopened an event (i.e. digest-worthy activity)."""
+    filing = candidate.filing
+    now_iso = now.isoformat()
 
+    label = classify.compute_period_label(
+        period_end=filing.period_end_date,
+        form_type=filing.form_type,
+        fiscal_year_end_month=company.fiscal_year_end_month,
+        title=filing.title,
+        filed_date=filing.filing_date,
+    )
 
-def _generate_validate_send(
-    ctx: PipelineContext,
-    issuer: Issuer,
-    event: EarningsEvent,
-    kind: str,
-    send_fn,
-    ready_status: EarningsEventStatus,
-    sent_status: EarningsEventStatus,
-    fresh_documents: dict[str, ParsedDocument],
-) -> None:
-    source_documents = _gather_source_documents(ctx, event, fresh_documents)
-    ctx.generator.generate(issuer, event, source_documents, kind=kind)
-    ctx.store.upsert_event(event)
+    existing = ctx.db.get_event(company.ticker, label)
+    digest_worthy = False
 
-    report_text = event.full_report_markdown if kind == "full_earnings_report" else event.flash_report_markdown
-    result = ctx.validator.validate(report_text, source_documents)
-
-    blocking = [issue for issue in result.issues if issue.severity == "blocking"]
-    warnings = [issue for issue in result.issues if issue.severity == "warning"]
-    event.validation_issues = result.issues
-
-    if blocking:
-        event.status = EarningsEventStatus.VALIDATION_FAILED
-        ctx.store.upsert_event(event)
-        logger.error(
-            "report for %s %s failed validation: %s",
-            issuer.canonical_issuer_id,
-            event.fiscal_period_label,
-            [i.model_dump() for i in blocking],
+    if existing is None:
+        event_id = ctx.db.create_event(
+            company.ticker, label, filing.period_end_date.isoformat() if filing.period_end_date else None, now_iso
         )
-        return
-
-    if warnings:
-        event.status = EarningsEventStatus.VALIDATION_WARNING
-        ctx.store.upsert_event(event)
-        logger.warning(
-            "report for %s %s has non-blocking validation warnings: %s",
-            issuer.canonical_issuer_id,
-            event.fiscal_period_label,
-            [i.model_dump() for i in warnings],
-        )
-
-    event.status = ready_status
-    ctx.store.upsert_event(event)
-
-    send_fn(issuer, event, ctx.settings.email_recipients)
-    now = datetime.now(timezone.utc)
-    if sent_status == EarningsEventStatus.FLASH_SENT:
-        event.flash_sent_at = now
+        digest_worthy = True
+        logger.info("new earnings event: %s %s", company.ticker, label)
     else:
-        event.full_report_sent_at = now
-    event.status = sent_status
-    ctx.store.upsert_event(event)
-    logger.info("%s sent for %s %s", sent_status.value, issuer.canonical_issuer_id, event.fiscal_period_label)
+        event_id = existing.id
+        if existing.delivered and filing.is_amendment:
+            if _amendment_is_material(ctx, event_id, candidate):
+                ctx.db.mark_amendment_pending(event_id, now_iso)
+                digest_worthy = True
+                logger.info("material amendment reopened event: %s %s", company.ticker, label)
+            else:
+                logger.info("immaterial amendment for %s %s; updating silently", company.ticker, label)
+        ctx.db.touch_event(event_id, now_iso, add_form_type=filing.form_type)
+
+    ctx.db.insert_filing(
+        event_id=event_id,
+        ticker=company.ticker,
+        source=filing.source,
+        form_type=filing.form_type,
+        title=filing.title,
+        url=filing.url,
+        accession_number=filing.accession_number,
+        filing_date=filing.filing_date.isoformat() if filing.filing_date else None,
+        period_end_date=filing.period_end_date.isoformat() if filing.period_end_date else None,
+        sha256_hash=candidate.sha256_hash,
+        dedupe_key=filing.dedupe_key(),
+        fetched_at=now_iso,
+    )
+    return digest_worthy
 
 
-def _attach_delayed_transcript_if_available(ctx: PipelineContext, issuer: Issuer, event: EarningsEvent) -> None:
-    """Check for and silently attach an issuer's earnings-call transcript
-    to an event that doesn't have one yet -- with NO re-send, whether the
-    event is still awaiting its full report or already sent one. This is
-    what makes "a transcript is later added to an existing event" (dedup
-    rule) actually work: transcripts aren't discovered via the same
-    new-filing feed as SEC/IR press releases, so without an explicit,
-    repeatable check here a transcript arriving after FULL_REPORT_SENT
-    would never be picked up on a later `check` cycle.
-    """
-    if not issuer.ir_url or event.has_filing_type(FilingType.TRANSCRIPT):
-        return
-    transcript = ctx.transcript_monitor.find_transcript(issuer, event)
-    if transcript is not None and not ctx.store.has_seen_filing(transcript.dedupe_key()):
-        ctx.store.record_filing_seen(transcript)
-        event.filings.append(transcript)
-        event.last_updated_at = datetime.now(timezone.utc)
-        ctx.store.upsert_event(event)
-        logger.info(
-            "attached delayed transcript for %s %s (no re-send)", issuer.canonical_issuer_id, event.fiscal_period_label
-        )
+def process_company(ctx: PipelineContext, company: Company) -> int:
+    """Check one company for new earnings-related filings. Returns the
+    number of digest-worthy events created/reopened."""
+    logger.info("checking %s (%s)", company.ticker, company.legal_name)
 
-
-def process_event(
-    ctx: PipelineContext,
-    issuer: Issuer,
-    event: EarningsEvent,
-    new_filings: list[Filing],
-    fresh_documents: Optional[dict[str, ParsedDocument]] = None,
-) -> None:
-    fresh_documents = fresh_documents or {}
-    _handle_amendments(ctx, issuer, event, new_filings, fresh_documents)
-    if event.status == EarningsEventStatus.CORRECTED:
-        return
-
-    if event.status == EarningsEventStatus.FULL_REPORT_SENT:
-        _attach_delayed_transcript_if_available(ctx, issuer, event)
-        return
-
-    if event.status == EarningsEventStatus.FLASH_SENT and not event.has_periodic_filing():
-        # Nothing new that requires re-generating/re-sending yet.
-        return
-
-    is_new = event.first_detected_at == event.last_updated_at
-    event.status = derive_pregeneration_status(event, issuer, is_new)
-    ctx.store.upsert_event(event)
-
-    if event.status == EarningsEventStatus.TRANSCRIPT_PENDING:
-        _attach_delayed_transcript_if_available(ctx, issuer, event)
-        event.status = EarningsEventStatus.FILING_COMPLETE
-
-    if event.status == EarningsEventStatus.FLASH_READY:
-        _generate_validate_send(
-            ctx, issuer, event, choose_report_kind(event),
-            ctx.notifier.send_flash, EarningsEventStatus.FLASH_READY, EarningsEventStatus.FLASH_SENT,
-            fresh_documents,
-        )
-    elif event.status == EarningsEventStatus.FILING_COMPLETE:
-        _generate_validate_send(
-            ctx, issuer, event, "full_earnings_report",
-            ctx.notifier.send_full_report, EarningsEventStatus.FULL_REPORT_READY, EarningsEventStatus.FULL_REPORT_SENT,
-            fresh_documents,
-        )
+    if company.sec_cik:
+        candidates = _collect_sec_candidates(ctx, company)
+        http_client = ctx.sec_client.http
     else:
-        ctx.store.upsert_event(event)
+        try:
+            candidates = ctx.foreign_client.get_recent_filings(company)
+        except httpx.HTTPError as exc:
+            logger.error("foreign filings lookup failed for %s: %s", company.ticker, exc)
+            candidates = []
+        http_client = ctx.foreign_client.http
 
-
-def _check_for_delayed_transcripts(ctx: PipelineContext, issuer: Issuer, skip_event_keys: frozenset[str]) -> None:
-    """Transcripts are discovered by actively polling the IR page, not by
-    showing up in the SEC/foreign/press-release feeds checked above -- so
-    this runs every cycle regardless of whether any new filing arrived,
-    for any of this issuer's events still missing one. `skip_event_keys`
-    excludes events already handled earlier in this same cycle, so an
-    issuer whose report was just completed doesn't get its IR page hit
-    twice in one run.
-    """
-    if not issuer.ir_url:
-        return
-    for event in ctx.store.list_events_by_status(
-        [EarningsEventStatus.FULL_REPORT_SENT, EarningsEventStatus.FLASH_SENT]
-    ):
-        if event.issuer_id == issuer.canonical_issuer_id and event.event_key() not in skip_event_keys:
-            _attach_delayed_transcript_if_available(ctx, issuer, event)
-
-
-def process_issuer(ctx: PipelineContext, issuer: Issuer) -> None:
-    logger.info("checking issuer %s (%s)", issuer.canonical_issuer_id, issuer.legal_name)
-    raw_filings = collect_filings_for_issuer(ctx, issuer)
-    new_filings, fresh_documents = _dedupe_against_state(ctx, issuer, raw_filings)
-
-    handled_event_keys: set[str] = set()
-    if new_filings:
-        grouped_events = group_filings_into_events(issuer, new_filings)
-        # Capture each group's filings before merge_into_state potentially
-        # extends a pre-existing event's filing list in place -- matching
-        # on event_key (rather than re-filtering new_filings by
-        # period_end_date) stays correct even for events whose period
-        # couldn't be determined (period_end_date falls back to the
-        # filed-on date, which no individual filing's fiscal_period_end
-        # will equal).
-        new_filings_by_event_key = {event.event_key(): list(event.filings) for event in grouped_events}
-        changed_events = merge_into_state(ctx.store, issuer, grouped_events)
-
-        for event in changed_events:
-            handled_event_keys.add(event.event_key())
-            this_events_new_filings = new_filings_by_event_key.get(event.event_key(), [])
-            try:
-                process_event(ctx, issuer, event, this_events_new_filings, fresh_documents)
-            except Exception:
-                logger.exception(
-                    "unhandled error processing event %s %s", issuer.canonical_issuer_id, event.fiscal_period_label
-                )
-
-    _check_for_delayed_transcripts(ctx, issuer, frozenset(handled_event_keys))
-
-
-def close_stale_events(ctx: PipelineContext) -> None:
     now = datetime.now(timezone.utc)
-    for event in ctx.store.list_events_by_status([EarningsEventStatus.FULL_REPORT_SENT]):
-        if not event.last_updated_at:
+    digest_worthy_count = 0
+
+    # First pass: fetch every not-yet-seen candidate's content so exhibit
+    # classification can promote its parent 8-K/6-K before we decide what
+    # to keep.
+    fetched: dict[str, FetchedCandidate] = {}
+    for candidate in candidates:
+        key = candidate.dedupe_key()
+        if ctx.db.has_seen_document(key):
             continue
-        last_updated = event.last_updated_at
-        if last_updated.tzinfo is None:
-            last_updated = last_updated.replace(tzinfo=timezone.utc)
-        if now - last_updated >= CLOSE_AFTER:
-            event.status = EarningsEventStatus.CLOSED
-            event.closed_at = now
-            ctx.store.upsert_event(event)
-            logger.info("closed stale event %s", event.event_key())
+        result = _fetch_candidate(ctx, http_client, candidate)
+        if result is None:
+            continue  # network/parse failure; retry next check cycle
+        fetched[key] = result
+
+    _resolve_current_report_classification([f.filing for f in fetched.values()])
+
+    for key, candidate in fetched.items():
+        filing = candidate.filing
+        is_earnings = filing.is_earnings_related or filing.form_type not in _CURRENT_REPORT_FORMS
+
+        if not is_earnings:
+            ctx.db.record_seen_document(key, company.ticker, candidate.sha256_hash, now.isoformat())
+            continue
+
+        if ctx.db.has_content_hash(company.ticker, candidate.sha256_hash):
+            logger.info("skipping %s: identical content already recorded under a different URL", filing.url)
+            ctx.db.record_seen_document(key, company.ticker, candidate.sha256_hash, now.isoformat())
+            continue
+
+        if _store_candidate(ctx, company, candidate, now):
+            digest_worthy_count += 1
+        ctx.db.record_seen_document(key, company.ticker, candidate.sha256_hash, now.isoformat())
+
+    return digest_worthy_count
 
 
-# --- CLI commands ------------------------------------------------------
-
-
-def cmd_validate_tickers(settings: Settings) -> int:
-    registry = IssuerRegistry.load(settings.config_dir)
-    issuers = registry.all_issuers()
-    monitored = [i for i in issuers if i.monitoring_enabled]
-
-    rows = []
-    for issuer in monitored:
-        rows.append(
-            [
-                issuer.primary_ticker,
-                issuer.primary_ticker,
-                issuer.legal_name,
-                issuer.exchange,
-                issuer.country_of_incorporation,
-                issuer.sec_cik or issuer.other_regulator_id or "",
-                "SEC EDGAR" if issuer.sec_cik else (issuer.filings_url or ""),
-                issuer.canonical_issuer_id,
-                "VERIFIED_ACTIVE" if issuer.issuer_type.value == "domestic" else "VERIFIED_FOREIGN",
-                str(issuer.monitoring_enabled),
-                issuer.notes or "",
-            ]
-        )
-
-    output_dir = settings.output_reports_dir.parent
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with open(output_dir / "ticker_validation_report.csv", "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            [
-                "Raw ticker", "Normalized ticker", "Legal company name", "Exchange", "Country",
-                "CIK or regulator ID", "Primary filing source", "Canonical issuer ID", "Status",
-                "Monitoring enabled", "Notes",
-            ]
-        )
-        writer.writerows(rows)
-
-    print(f"Validated {len(monitored)} monitored issuers, {len(issuers) - len(monitored)} excluded.")
-    print(f"Wrote {output_dir / 'ticker_validation_report.csv'}")
-    return 0
-
-
-def cmd_check(settings: Settings, ticker: Optional[str], issuer_id: Optional[str], force: bool) -> int:
-    ctx = build_context(settings)
-    targeted = ticker is not None or issuer_id is not None
-
-    try:
-        if not targeted:
-            now = datetime.now(timezone.utc)
-            last_checked_raw = ctx.store.get_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, GLOBAL_SCHEDULER_SOURCE)
-            last_checked = datetime.fromisoformat(last_checked_raw) if last_checked_raw else None
-            if not force and not scheduler.is_due(now, last_checked):
-                logger.info("not due for a full check yet (last checked %s); skipping", last_checked)
-                return 0
-            # Record this run's timestamp even when --force bypassed the
-            # gate, so the schedule reflects when work actually happened.
-            ctx.store.set_last_checked(GLOBAL_SCHEDULER_ISSUER_ID, GLOBAL_SCHEDULER_SOURCE, now.isoformat())
-
-        if ticker is not None:
-            issuer = ctx.registry.resolve_ticker(ticker)
-            if issuer is None:
+def run_check(ctx: PipelineContext, tickers: Optional[list[str]] = None) -> int:
+    if tickers:
+        companies = []
+        for ticker in tickers:
+            company = ctx.registry.resolve(ticker)
+            if company is None:
                 print(f"'{ticker}' is not a monitored ticker (see config/unresolved_tickers.yaml).")
-                return 1
-            issuers = [issuer]
-        elif issuer_id is not None:
-            issuer = ctx.registry.get_issuer(issuer_id)
-            issuers = [issuer]
-        else:
-            issuers = ctx.registry.monitored_issuers()
-
-        for issuer in issuers:
-            process_issuer(ctx, issuer)
-
-        if not targeted:
-            close_stale_events(ctx)
-    finally:
-        ctx.close()
-    return 0
-
-
-def cmd_replay(settings: Settings, ticker: str, accession: str) -> int:
-    ctx = build_context(settings)
-    try:
-        issuer = ctx.registry.resolve_ticker(ticker)
-        if issuer is None:
-            print(f"'{ticker}' is not a monitored ticker.")
-            return 1
-
-        filing = ctx.store.get_filing_by_accession(accession)
-        if filing is None:
-            print(f"No previously-recorded filing with accession number {accession}.")
-            return 1
-
-        parsed = fetch_document(ctx, filing)
-        if parsed is None:
-            print("Could not fetch/parse the source document for replay.")
-            return 1
-        fresh_documents = {filing.url: parsed}
-
-        events = group_filings_into_events(issuer, [filing])
-        changed = merge_into_state(ctx.store, issuer, events)
-        for event in changed:
-            process_event(ctx, issuer, event, [filing], fresh_documents)
-        print(f"Replayed accession {accession} for {issuer.canonical_issuer_id}.")
-    finally:
-        ctx.close()
-    return 0
-
-
-def cmd_regenerate(settings: Settings, event_id: str) -> int:
-    ctx = build_context(settings)
-    try:
-        event = ctx.store.get_event_by_key(event_id)
-        if event is None:
-            print(f"No event found with id '{event_id}'.")
-            return 1
-        issuer = ctx.registry.get_issuer(event.issuer_id)
-
-        # Clear any prior blocking result so process_event re-derives status
-        # from scratch rather than treating it as already terminal.
-        if event.status == EarningsEventStatus.VALIDATION_FAILED:
-            event.status = (
-                EarningsEventStatus.FILING_COMPLETE if event.has_periodic_filing() else EarningsEventStatus.FLASH_READY
-            )
-
-        process_event(ctx, issuer, event, event.filings)
-        print(f"Regenerated event {event_id} (status now {event.status.value}).")
-    finally:
-        ctx.close()
-    return 0
-
-
-def cmd_list_pending(settings: Settings) -> int:
-    ctx = build_context(settings)
-    try:
-        pending_statuses = [s for s in EarningsEventStatus if s != EarningsEventStatus.CLOSED]
-        events = ctx.store.list_events_by_status(pending_statuses)
-        if not events:
-            print("No pending events.")
-            return 0
-        for event in events:
-            print(f"{event.event_key()}  {event.status.value:20s}  {event.fiscal_period_label}  filings={len(event.filings)}")
-    finally:
-        ctx.close()
-    return 0
-
-
-def cmd_health_check(settings: Settings) -> int:
-    ok = True
-
-    try:
-        registry = IssuerRegistry.load(settings.config_dir)
-        print(f"config: OK ({len(registry.monitored_issuers())} monitored issuers)")
-    except Exception as exc:
-        print(f"config: FAILED ({exc})")
-        ok = False
-
-    for name in ("filing_alert.md", "earnings_flash.md", "full_earnings_report.md", "fact_checker.md"):
-        path = settings.prompts_dir / name
-        print(f"prompt {name}: {'OK' if path.exists() else 'MISSING'}")
-        ok = ok and path.exists()
-
-    try:
-        store = SqliteStateStore(settings.database_path)
-        store.close()
-        print("database: OK")
-    except Exception as exc:
-        print(f"database: FAILED ({exc})")
-        ok = False
-
-    if not settings.sec_user_agent or "unset@example.com" in settings.sec_user_agent:
-        print("SEC_USER_AGENT: WARNING (still using the default placeholder contact email)")
+                continue
+            companies.append(company)
     else:
-        print("SEC_USER_AGENT: OK")
+        companies = ctx.registry.monitored()
 
-    if not settings.email_recipients:
-        print("EMAIL_TO: WARNING (no recipients configured)")
-    else:
-        print(f"EMAIL_TO: OK ({len(settings.email_recipients)} recipient(s))")
+    total_new = 0
+    for company in companies:
+        try:
+            total_new += process_company(ctx, company)
+        except Exception:
+            logger.exception("unhandled error checking %s", company.ticker)
+    logger.info("check complete: %d companies, %d new/reopened events", len(companies), total_new)
+    return total_new
 
-    print("OVERALL:", "OK" if ok else "FAILED")
-    return 0 if ok else 1
+
+# --- CLI commands ---------------------------------------------------------
+
+
+def cmd_check(settings: Settings, tickers: Optional[list[str]]) -> int:
+    ctx = build_context(settings)
+    try:
+        run_check(ctx, tickers)
+    finally:
+        ctx.close()
+    return 0
+
+
+def cmd_send_digest(settings: Settings) -> int:
+    raise NotImplementedError("send-digest lands in milestone 3 (src/notify.py)")
 
 
 def cmd_send_test_email(settings: Settings) -> int:
-    notifier = NotificationService(
-        smtp_host=settings.smtp_host,
-        smtp_port=settings.smtp_port,
-        smtp_username=settings.smtp_username,
-        smtp_password=settings.smtp_password,
-        smtp_use_tls=settings.smtp_use_tls,
-        email_from=settings.email_from,
-        dry_run=settings.dry_run,
-    )
-    notifier.send_test_email(settings.email_recipients)
-    print(f"Test email {'(dry run, not actually sent) ' if settings.dry_run else ''}dispatched to {settings.email_recipients}.")
-    return 0
+    raise NotImplementedError("send-test-email lands in milestone 3 (src/notify.py)")
+
+
+def cmd_health_check(settings: Settings) -> int:
+    raise NotImplementedError("health-check lands in milestone 4 (src/scheduler.py)")
+
+
+def cmd_run(settings: Settings) -> int:
+    raise NotImplementedError("run (the persistent scheduler) lands in milestone 4 (src/scheduler.py)")
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="earnings-monitor")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    subparsers.add_parser("validate-tickers", help="Re-derive the ticker validation report from config/.")
+    check_parser = subparsers.add_parser("check", help="Check all monitored companies for new earnings filings.")
+    check_parser.add_argument("--ticker", action="append", dest="tickers", help="Only check this ticker (may repeat).")
 
-    check_parser = subparsers.add_parser("check", help="Check monitored issuers for new filings and send any ready reports.")
-    check_parser.add_argument("--ticker", help="Only check this ticker (bypasses the polling-cadence gate).")
-    check_parser.add_argument("--issuer-id", help="Only check this canonical issuer ID (bypasses the polling-cadence gate).")
-    check_parser.add_argument("--dry-run", action="store_true", help="Generate/validate reports but do not send email.")
-    check_parser.add_argument("--force", action="store_true", help="Run even if the polling cadence says it's not due yet.")
-
-    replay_parser = subparsers.add_parser("replay", help="Reprocess a specific already-seen filing by accession number.")
-    replay_parser.add_argument("--ticker", required=True)
-    replay_parser.add_argument("--accession", required=True)
-
-    regenerate_parser = subparsers.add_parser("regenerate", help="Regenerate and re-attempt an existing event.")
-    regenerate_parser.add_argument("--event-id", required=True)
-
-    subparsers.add_parser("list-pending", help="List all non-closed earnings events.")
-    subparsers.add_parser("health-check", help="Check configuration, prompts, database, and env vars.")
+    subparsers.add_parser("send-digest", help="Generate and send the next digest.")
     subparsers.add_parser("send-test-email", help="Send a test email to confirm SMTP delivery works.")
+    subparsers.add_parser("health-check", help="Verify config, database, and external connectivity.")
+    subparsers.add_parser("run", help="Run the persistent scheduler (15-min checks, 7am/7pm ET digests).")
 
     args = parser.parse_args(argv)
     settings = get_settings()
-    if getattr(args, "dry_run", False):
-        settings.dry_run = True
-
     configure_logging(settings)
 
-    if args.command == "validate-tickers":
-        return cmd_validate_tickers(settings)
     if args.command == "check":
-        return cmd_check(settings, args.ticker, args.issuer_id, args.force)
-    if args.command == "replay":
-        return cmd_replay(settings, args.ticker, args.accession)
-    if args.command == "regenerate":
-        return cmd_regenerate(settings, args.event_id)
-    if args.command == "list-pending":
-        return cmd_list_pending(settings)
-    if args.command == "health-check":
-        return cmd_health_check(settings)
+        return cmd_check(settings, args.tickers)
+    if args.command == "send-digest":
+        return cmd_send_digest(settings)
     if args.command == "send-test-email":
         return cmd_send_test_email(settings)
+    if args.command == "health-check":
+        return cmd_health_check(settings)
+    if args.command == "run":
+        return cmd_run(settings)
     return 1
 
 
